@@ -206,6 +206,9 @@ public final class FluxHIDManager: @unchecked Sendable {
     public var onEventLogged: ((ConnectionEvent) -> Void)?
     public var onHubWarningsChanged: (([USBHubWarning]) -> Void)?
     public var onVendorButtonEvent: ((VendorButtonEvent) -> Void)?
+    /// Called shortly before a device mode switch (software/hardware); the
+    /// firmware can emit phantom button reports around that transition.
+    public var onSuppressMouseButtons: ((TimeInterval) -> Void)?
 
     private var hidThread: Thread?
     private var runLoop: CFRunLoop?
@@ -421,6 +424,7 @@ public final class FluxHIDManager: @unchecked Sendable {
         workQueue.async { [weak self] in
             guard let self, let channel = self.channel(for: device.dongleKey) else { return }
             let framing = channel.detectedFraming ?? .standard
+            self.onSuppressMouseButtons?(1.5)
             // Hardware mode acknowledges DPI writes but keeps its onboard
             // value; Corsair only applies them in software mode.
             _ = session(for: channel).setProperty(childId: device.childId, property: BragiProtocol.Property.mode, value: DeviceMode.software.rawValue, framing: framing)
@@ -460,6 +464,7 @@ public final class FluxHIDManager: @unchecked Sendable {
         workQueue.async { [weak self] in
             guard let self, let channel = self.channel(for: device.dongleKey) else { return }
             let framing = channel.detectedFraming ?? .standard
+            self.onSuppressMouseButtons?(1.5)
             _ = session(for: channel).setProperty(childId: device.childId, property: BragiProtocol.Property.mode, value: DeviceMode.software.rawValue, framing: framing)
             self.markSoftwareMode(device)
             _ = session(for: channel).setProperty(childId: device.childId, property: BragiProtocol.Property.dpiIndex, value: clampedStage, framing: framing)
@@ -670,6 +675,7 @@ public final class FluxHIDManager: @unchecked Sendable {
 
     private func ensureSoftwareLightingOpen(for device: PeripheralState) {
         guard let channel = channel(for: device.dongleKey) else { return }
+        onSuppressMouseButtons?(1.5)
         session(for: channel).ensureSoftwareLightingOpen(for: device)
         markSoftwareMode(device)
     }

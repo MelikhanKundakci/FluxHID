@@ -22,6 +22,8 @@
   button reports from mode switches no longer reach the frontmost app.
 - Clamp phantom bursts: more than two presses of the same mouse button
   within 1.2 s block that button for 2 s (standard and vendor buttons).
+- Suppress mouse buttons around Bragi mode switches (software/hardware)
+  and migrate legacy profile-wide extra buttons to the first mouse only.
 
 - Ignore side/middle mouse button events for 2 s after the tap starts and
   1.5 s after a device is re-added. Phantom reports from re-enumerating

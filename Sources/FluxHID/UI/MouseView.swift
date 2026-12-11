@@ -376,7 +376,7 @@ struct MouseView: View {
                 )
             )
 
-            ForEach(viewModel.activeProfile.configuredExtraButtonNumbers(forKey: bindingDeviceKey), id: \.self) { buttonNumber in
+            ForEach(viewModel.configuredExtraButtons(for: selectedMouse), id: \.self) { buttonNumber in
                 HStack(spacing: 8) {
                     buttonBindingRow(
                         title: viewModel.tr("mouse.dynamicBtn", buttonNumber + 1, buttonNumber),
@@ -491,9 +491,13 @@ struct MouseView: View {
                         }
                     }
                 )) {
-                    ForEach(MouseButtonAction.allCases) { action in
-                        Text(action.displayName(in: viewModel.settings.language))
-                            .tag(action.rawValue)
+                    ForEach(ActionCategory.allCases) { category in
+                        Section(category.title(viewModel.settings.language)) {
+                            ForEach(MouseButtonAction.allCases.filter { category.contains($0) }) { action in
+                                Text(action.displayName(in: viewModel.settings.language))
+                                    .tag(action.rawValue)
+                            }
+                        }
                     }
                     if !viewModel.settings.macros.isEmpty {
                         Divider()
@@ -546,6 +550,43 @@ struct MouseView: View {
                     .buttonStyle(.bordered)
                     .controlSize(.small)
                 }
+            }
+        }
+    }
+
+    private enum ActionCategory: String, CaseIterable, Identifiable {
+        case custom
+        case navigation
+        case system
+        case media
+        case windows
+        case editing
+        case fluxhid
+
+        var id: String { rawValue }
+
+        func title(_ language: AppLanguage) -> String {
+            L10n.tr("mouseCategory.\(rawValue)", lang: language)
+        }
+
+        func contains(_ action: MouseButtonAction) -> Bool {
+            switch self {
+            case .custom:
+                return action == .customShortcut || action == .openTarget
+            case .navigation:
+                return [.passthrough, .nativeSwipeBack, .nativeSwipeForward, .browserBack, .browserForward,
+                        .missionControl, .appExpose, .spaceLeft, .spaceRight, .showDesktop, .launchpad, .switchWindow].contains(action)
+            case .system:
+                return [.spotlight, .screenshotArea, .screenshotFull, .screenshotOptions, .lockScreen].contains(action)
+            case .media:
+                return [.playPause, .mute, .volumeUp, .volumeDown, .nextTrack, .previousTrack,
+                        .brightnessUp, .brightnessDown].contains(action)
+            case .windows:
+                return [.closeWindow, .quitApp, .fullscreen, .newTab, .reopenTab].contains(action)
+            case .editing:
+                return [.copy, .paste, .cut, .selectAll, .undo, .redo].contains(action)
+            case .fluxhid:
+                return [.sniperDPI, .dpiUp, .dpiDown, .dpiCycle, .nextProfile, .previousProfile].contains(action)
             }
         }
     }

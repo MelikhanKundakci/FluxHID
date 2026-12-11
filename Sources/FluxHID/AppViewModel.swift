@@ -308,6 +308,9 @@ final class AppViewModel: ObservableObject {
             }
         }
 
+        hidManager.onSuppressMouseButtons = { [weak self] duration in
+            self?.inputInterceptor.suppressMouseButtons(for: duration)
+        }
         hidManager.onVendorButtonEvent = { [weak self] event in
             DispatchQueue.main.async {
                 self?.handleVendorButtonEvent(event)
@@ -839,6 +842,22 @@ final class AppViewModel: ObservableObject {
     }
 
     /// Vendor keys relevant to the selected device (keys embed the device PID).
+    /// Extra buttons shown for a device: its own explicit set; legacy
+    /// profile-wide buttons only belong to the first mouse.
+    func configuredExtraButtons(for device: PeripheralState?) -> [Int] {
+        guard let device else { return activeProfile.configuredExtraButtonNumbers }
+        let key = device.dongleKey
+        if let explicit = activeProfile.deviceExtraButtons[key] {
+            var numbers = Set(explicit)
+            if let bindings = activeProfile.deviceMouseBindings[key] {
+                numbers.formUnion(bindings.keys.filter { $0 >= 5 })
+            }
+            return numbers.sorted()
+        }
+        guard device.id == mice.first?.id else { return [] }
+        return activeProfile.configuredExtraButtonNumbers
+    }
+
     func vendorKeys(for device: PeripheralState?) -> [String] {
         let deviceKey = device?.dongleKey
         var keys = Set(activeProfile.vendorButtonBindings.keys)
