@@ -54,7 +54,12 @@ codesign -dv "$APP_DST" 2>&1 | grep -E "Identifier|Authority|Signature" || true
 
 if [[ "$OPEN_APP" == "1" ]]; then
     echo "▶ Launching…"
-    open "$APP_DST"
+    # LaunchServices occasionally returns -600 right after the old process
+    # died; retry briefly.
+    for _ in 1 2 3 4 5; do
+        if open "$APP_DST" 2>/dev/null; then break; fi
+        sleep 0.4
+    done
 fi
 
 echo "Done. Local build installed (signed identity keeps Accessibility grants)."
