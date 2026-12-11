@@ -12,24 +12,27 @@ RESOURCES_DIR="$CONTENTS_DIR/Resources"
 rm -rf "$APP_DIR"
 mkdir -p "$MACOS_DIR" "$RESOURCES_DIR"
 
-EXTRA_FLAGS=()
-if [[ -n "${SWIFT_BUILD_FLAGS:-}" ]]; then
-    read -r -a EXTRA_FLAGS <<< "${SWIFT_BUILD_FLAGS}"
-fi
+EXTRA="${SWIFT_BUILD_FLAGS:-}"
 
 if [[ "${1:-}" == "--native-only" ]]; then
     echo "Building FluxHID (release native)..."
-    swift build -c release "${EXTRA_FLAGS[@]}"
-    BIN_DIR="$(swift build -c release "${EXTRA_FLAGS[@]}" --show-bin-path)"
+    # shellcheck disable=SC2086
+    swift build -c release $EXTRA
+    # shellcheck disable=SC2086
+    BIN_DIR="$(swift build -c release $EXTRA --show-bin-path)"
     cp "$BIN_DIR/FluxHID" "$MACOS_DIR/FluxHID"
 else
     echo "Building FluxHID (release universal: arm64 + x86_64)..."
-    swift build -c release --arch arm64 "${EXTRA_FLAGS[@]}"
-    ARM_BIN_DIR="$(swift build -c release --arch arm64 "${EXTRA_FLAGS[@]}" --show-bin-path)"
+    # shellcheck disable=SC2086
+    swift build -c release --arch arm64 $EXTRA
+    # shellcheck disable=SC2086
+    ARM_BIN_DIR="$(swift build -c release --arch arm64 $EXTRA --show-bin-path)"
     cp "$ARM_BIN_DIR/FluxHID" "$MACOS_DIR/FluxHID.arm64"
 
-    swift build -c release --arch x86_64 "${EXTRA_FLAGS[@]}"
-    X86_BIN_DIR="$(swift build -c release --arch x86_64 "${EXTRA_FLAGS[@]}" --show-bin-path)"
+    # shellcheck disable=SC2086
+    swift build -c release --arch x86_64 $EXTRA
+    # shellcheck disable=SC2086
+    X86_BIN_DIR="$(swift build -c release --arch x86_64 $EXTRA --show-bin-path)"
     cp "$X86_BIN_DIR/FluxHID" "$MACOS_DIR/FluxHID.x86_64"
 
     lipo -create -output "$MACOS_DIR/FluxHID" "$MACOS_DIR/FluxHID.arm64" "$MACOS_DIR/FluxHID.x86_64"
