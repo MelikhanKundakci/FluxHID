@@ -743,11 +743,24 @@ public final class FluxHIDManager: @unchecked Sendable {
     /// Page/usage filtering now happens in `handleDeviceMatched` via the
     /// registry claim check; discovery stays as permissive as v1.0.3.
     /// Read-only battery from macOS (Bluetooth/passive devices) for a group.
+    /// Prefers accessory power sources (`pmset -g accps`), which include
+    /// Corsair BLE devices; falls back to IORegistry/HID element reads.
     private func batteryPercentFromSystem(groupKey: String) -> Int? {
         channelsLock.lock()
         let device = groupKeyDevices[groupKey]
+        let passiveName = passiveDescriptors[groupKey]?.productName
         channelsLock.unlock()
         guard let device else { return nil }
+
+        let identifier = AccessoryBatteryReader.registryIdentifier(for: device)
+        let name = (IOHIDDeviceGetProperty(device, kIOHIDProductKey as CFString) as? String) ?? passiveName
+        if let percent = AccessoryBatteryReader.batteryPercent(
+            identifier: identifier,
+            name: name,
+            in: AccessoryBatteryReader.accessorySources()
+        ) {
+            return percent
+        }
         return SystemBatteryReader.batteryPercent(for: device)
     }
 
