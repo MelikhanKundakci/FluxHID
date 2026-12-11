@@ -79,7 +79,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func showPanel() {
-        guard let viewModel, let button = statusItem?.button, let buttonWindow = button.window else { return }
+        guard let viewModel, let button = statusItem?.button else { return }
 
         if panel == nil {
             let content = MenuBarView(viewModel: viewModel) { [weak self] in
@@ -111,12 +111,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         guard let panel else { return }
 
-        let buttonRect = buttonWindow.convertToScreen(button.convert(button.bounds, to: nil))
+        let anchor: NSRect
+        if let buttonWindow = button.window {
+            anchor = buttonWindow.convertToScreen(button.convert(button.bounds, to: nil))
+        } else if let screen = NSScreen.main {
+            anchor = NSRect(x: screen.frame.midX, y: screen.visibleFrame.maxY, width: 0, height: 0)
+        } else {
+            return
+        }
         let origin = NSPoint(
-            x: buttonRect.midX - panel.frame.width / 2,
-            y: buttonRect.minY - panel.frame.height
+            x: anchor.midX - panel.frame.width / 2,
+            y: anchor.minY - panel.frame.height
         )
         panel.setFrameOrigin(origin)
+        NSApp.activate(ignoringOtherApps: true)
         panel.makeKeyAndOrderFront(nil)
 
         if outsideClickMonitor == nil {
@@ -158,14 +166,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 }
 
 @main
+@MainActor
 enum FluxHIDMain {
     /// Manual NSApplication entry point: a SwiftUI `App` with only a
     /// Settings scene creates an empty default window on launch (the gray
     /// window seen on first start). Menu bar, panel and dashboard are all
     /// managed by `AppDelegate`.
+    /// Strong reference: NSApplication.delegate is weak, so a local
+    /// delegate could be deallocated after launch — the icon stayed but
+    /// clicks had no target anymore.
+    private static let delegate = AppDelegate()
+
     static func main() {
         let application = NSApplication.shared
-        let delegate = AppDelegate()
         application.delegate = delegate
         application.setActivationPolicy(.regular)
         application.run()
