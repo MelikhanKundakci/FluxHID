@@ -48,6 +48,7 @@ final class AppViewModel: ObservableObject {
         let loaded = settingsStore.load()
         self.settings = loaded
         self.inputInterceptor = InputInterceptor(profile: loaded.activeProfile, macros: loaded.macros)
+        hidManager.logLanguage = loaded.language
 
         setupCallbacks()
         startServices()
@@ -269,7 +270,7 @@ final class AppViewModel: ObservableObject {
         settings.activeProfileID = profile.id
         applyHardwareProfileSettings(profile)
         connectionEvents.insert(
-            ConnectionEvent(deviceName: profile.name, kind: .info, detail: "Profile activated"),
+            ConnectionEvent(deviceName: profile.name, kind: .info, detail: tr("log.profileActivated")),
             at: 0
         )
     }
@@ -325,7 +326,7 @@ final class AppViewModel: ObservableObject {
                 if !lowBatteryAlertedIDs.contains(dev.id) {
                     lowBatteryAlertedIDs.insert(dev.id)
                     connectionEvents.insert(
-                        ConnectionEvent(deviceName: dev.name, kind: .info, detail: "Low battery: \(bat)%"),
+                        ConnectionEvent(deviceName: dev.name, kind: .info, detail: tr("log.lowBattery", bat)),
                         at: 0
                     )
                     sendLowBatteryNotification(deviceName: dev.name, percent: bat)
@@ -362,12 +363,13 @@ final class AppViewModel: ObservableObject {
 
     private func sendLowBatteryNotification(deviceName: String, percent: Int) {
         guard Bundle.main.bundleIdentifier != nil else { return }
+        let language = settings.language
         let center = UNUserNotificationCenter.current()
         center.requestAuthorization(options: [.alert, .sound]) { granted, _ in
             guard granted else { return }
             let content = UNMutableNotificationContent()
             content.title = "FluxHID"
-            content.body = "\(deviceName): \(percent)% battery remaining"
+            content.body = L10n.tr("log.lowBatteryBody", lang: language, deviceName, percent)
             content.sound = .default
             let request = UNNotificationRequest(
                 identifier: "dev.fluxhid.lowbat.\(deviceName)",
@@ -388,7 +390,7 @@ final class AppViewModel: ObservableObject {
     }
 
     func stopRootICUEServices() {
-        let result = FluxHIDManager.terminateRootICUEServicesWithAdminPrompt()
+        let result = FluxHIDManager.terminateRootICUEServicesWithAdminPrompt(language: settings.language)
         if !result.success, let msg = result.errorMessage {
             statusBannerMessage = msg
         } else {
@@ -614,7 +616,7 @@ final class AppViewModel: ObservableObject {
 
     func duplicateProfile(_ profile: DeviceProfile) {
         let copy = DeviceProfile(
-            name: "\(profile.name) Copy",
+            name: "\(profile.name) \(tr("log.profileCopySuffix"))",
             linkedAppBundleID: nil,
             dpiStages: profile.dpiStages.map { DPIStageConfig(name: $0.name, dpiX: $0.dpiX, dpiY: $0.dpiY, linkXY: $0.linkXY, colorHex: $0.colorHex) },
             sniperDPI: profile.sniperDPI,
@@ -742,6 +744,7 @@ final class AppViewModel: ObservableObject {
 
     private func handleSettingsDidChange() {
         let profile = settings.activeProfile
+        hidManager.logLanguage = settings.language
         inputInterceptor.updateProfile(profile, macros: settings.macros)
         hidManager.updatePollInterval(settings.pollIntervalSeconds)
         applyMouseAccelerationIfChanged(

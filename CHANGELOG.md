@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **Central version source:** `scripts/build-app.sh` now derives `CFBundleShortVersionString`/`CFBundleVersion` centrally (`FLUXHID_VERSION` env → git tag → commit count); release scripts read the version from the built bundle instead of hardcoded fallbacks, and diagnostics dumps report the real bundle version instead of `1.0.0`.
+- **Localization consistency:** `MouseButtonAction` and `ConnectionEvent.Kind` labels now live in `L10n.swift` (EN+DE) with a parity test; manager/app log strings are localized keys (diagnostics export format unchanged). The locale system is now generic (`L10n.tables` registry + `AppLanguage.supportedLanguages`): adding a language is one new table + one enum case, with system auto-detection and key parity enforced for every supported language.
+- **Release pipeline & Homebrew:** Tag-driven `release.yml` publishes GitHub Releases (ZIP/DMG + SHA256) and auto-bumps the cask in `MelikhanKundakci/homebrew-tap` on stable releases (`brew install --cask melikhankundakci/tap/fluxhid`); pre-release tags (`-rc`/`-beta`/`-alpha`/`-dev`) never touch the cask.
+
 ## v1.0.2 (2026-12-11)
 
 - **Side-Button Navigation & Modifier Compatibility Fix:** Tagged all FluxHID synthetic `CGEvent`s (`0x464C5558`) so `swapCommandOption`, Anti-Chatter, and key remaps no longer rewrite FluxHID's own synthetic shortcuts or macros, and switched Back/Forward navigation to instant tagged layout-aware dispatch (`⌘Ö`/`⌘Ä` on German QWERTZ, `⌘[`/`⌘]` on US/EN, `⌘←`/`⌘→` on Chromium/Firefox).

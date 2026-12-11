@@ -66,7 +66,16 @@ Hardware telemetry, DPI, polling rate, sleep timer, and RGB control support **80
 
 ## Installation
 
-### Option 1: Download from GitHub Releases (Recommended)
+### Option 1: Homebrew (auto-updates with each GitHub release)
+```bash
+brew tap melikhankundakci/tap
+brew install --cask melikhankundakci/tap/fluxhid
+```
+Update later with `brew upgrade --cask fluxhid`. The cask downloads the
+universal ZIP from GitHub Releases and is bumped automatically on every
+stable release (see `.github/workflows/release.yml`).
+
+### Option 2: Download from GitHub Releases
 1. Download `FluxHID-*-macOS-Universal.dmg` (or `.zip`) from Releases and drag **FluxHID.app** into `/Applications`.
 2. **First-Time Launch (Gatekeeper):** Community builds without Apple Notarization trigger macOS Gatekeeper on first launch. Clear the quarantine flag once in Terminal:
    ```bash
@@ -74,7 +83,7 @@ Hardware telemetry, DPI, polling rate, sleep timer, and RGB control support **80
    open /Applications/FluxHID.app
    ```
 
-### Option 2: Build from Source
+### Option 3: Build from Source
 Requirements: macOS 14.0+ and Xcode 16+ / Swift 6.
 ```bash
 git clone https://github.com/MelikhanKundakci/FluxHID.git

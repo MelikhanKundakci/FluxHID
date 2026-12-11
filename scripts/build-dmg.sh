@@ -11,7 +11,7 @@ if [[ ! -d "$APP_DIR" ]]; then
     exit 1
 fi
 
-DEFAULT_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP_DIR/Contents/Info.plist" 2>/dev/null || echo '1.0.2')"
+DEFAULT_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP_DIR/Contents/Info.plist")"
 VERSION="${1:-$DEFAULT_VERSION}"
 DMG_NAME="FluxHID-${VERSION}-macOS-Universal.dmg"
 DMG_PATH="$ROOT_DIR/dist/$DMG_NAME"

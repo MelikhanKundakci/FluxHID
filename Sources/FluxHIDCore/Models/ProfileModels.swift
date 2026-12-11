@@ -193,23 +193,7 @@ public enum MouseButtonAction: String, Codable, Sendable, CaseIterable, Identifi
     public var id: String { rawValue }
 
     public func displayName(in language: AppLanguage = .english) -> String {
-        let de = language.resolved() == .german
-        switch self {
-        case .passthrough: return de ? "Standard (Unverändert)" : "Default (Passthrough)"
-        case .nativeSwipeBack: return de ? "Zurück navigieren (Universal)" : "Navigate Back (Universal)"
-        case .nativeSwipeForward: return de ? "Vorwärts navigieren (Universal)" : "Navigate Forward (Universal)"
-        case .browserBack: return de ? "Tastenkürzel Zurück (⌘←)" : "Shortcut Back (⌘←)"
-        case .browserForward: return de ? "Tastenkürzel Vorwärts (⌘→)" : "Shortcut Forward (⌘→)"
-        case .missionControl: return "Mission Control"
-        case .appExpose: return de ? "App-Exposé" : "App Exposé"
-        case .spaceLeft: return de ? "Space nach links" : "Move Left a Space"
-        case .spaceRight: return de ? "Space nach rechts" : "Move Right a Space"
-        case .copy: return de ? "Kopieren (⌘C)" : "Copy (⌘C)"
-        case .paste: return de ? "Einfügen (⌘V)" : "Paste (⌘V)"
-        case .playPause: return de ? "Wiedergabe / Pause" : "Play / Pause"
-        case .mute: return de ? "Stummschalten" : "Mute Audio"
-        case .sniperDPI: return de ? "Sniper-DPI (Halten)" : "Sniper DPI (Hold)"
-        }
+        L10n.tr("mouseAction.\(rawValue)", lang: language)
     }
 }
 

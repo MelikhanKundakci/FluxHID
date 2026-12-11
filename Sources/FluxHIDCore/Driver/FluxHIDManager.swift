@@ -128,6 +128,28 @@ public struct VendorButtonEvent: Sendable, Equatable {
     }
 }
 
+/// Lock-guarded language value so log strings created off the main thread
+/// use the language chosen in the app layer.
+private final class LanguageBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var _value: AppLanguage
+
+    init(_ value: AppLanguage) { _value = value }
+
+    var value: AppLanguage {
+        get {
+            lock.lock()
+            defer { lock.unlock() }
+            return _value
+        }
+        set {
+            lock.lock()
+            defer { lock.unlock() }
+            _value = newValue
+        }
+    }
+}
+
 /// Native IOKit HID manager for discovering and controlling Bragi, Legacy NXP, and Standard HID peripherals.
 public final class FluxHIDManager: @unchecked Sendable {
     public var onDevicesChanged: (([PeripheralState]) -> Void)?
@@ -156,6 +178,22 @@ public final class FluxHIDManager: @unchecked Sendable {
     private var activeRGBConfig: RGBConfig = RGBConfig()
     private var rgbPhase: Double = 0.0
     private var isStarted = false
+
+    /// Language for localized log strings; set by the app layer when the user
+    /// switches language (defaults to English, matching previous behavior).
+    public var logLanguage: AppLanguage = .english {
+        didSet {
+            _logLanguageBox.value = logLanguage
+        }
+    }
+
+    // Manager callbacks fire on the HID thread / work queue, so the language
+    // used for log strings is handed over through this lock-guarded box.
+    private let _logLanguageBox = LanguageBox(.english)
+
+    private func trLog(_ key: String, _ args: CVarArg...) -> String {
+        L10n.tr(key, lang: _logLanguageBox.value, args)
+    }
     private var sleepObserver: NSObjectProtocol?
     private var wakeObserver: NSObjectProtocol?
 
@@ -294,12 +332,12 @@ public final class FluxHIDManager: @unchecked Sendable {
             let framing = channel.detectedFraming ?? .standard
             let ok = self.setProperty(channel: channel, childId: device.childId, property: BragiProtocol.Property.pollRate, value: rate.rawValue, framing: framing)
             if ok {
-                self.logEvent(deviceName: device.name, kind: .info, detail: "Polling rate -> \(rate.shortLabel)")
+                self.logEvent(deviceName: device.name, kind: .info, detail: self.trLog("log.pollRate", rate.shortLabel))
             } else {
                 self.channelsLock.lock()
                 self.readOnlyPollingDeviceIDs.insert(device.id)
                 self.channelsLock.unlock()
-                self.logEvent(deviceName: device.name, kind: .info, detail: "Polling rate is locked by firmware over wireless")
+                self.logEvent(deviceName: device.name, kind: .info, detail: self.trLog("log.pollRateLocked"))
             }
             self.probeAllChannels(fullMetadata: false)
         }
@@ -312,7 +350,7 @@ public final class FluxHIDManager: @unchecked Sendable {
             guard let self, let channel = self.channel(for: device.dongleKey) else { return }
             let framing = channel.detectedFraming ?? .standard
             _ = self.setProperty(channel: channel, childId: device.childId, property: BragiProtocol.Property.sleepMode, value: clamped, framing: framing)
-            self.logEvent(deviceName: device.name, kind: .info, detail: "Sleep timer -> \(clamped == 0 ? "Off" : "\(clamped) min")")
+            self.logEvent(deviceName: device.name, kind: .info, detail: clamped == 0 ? self.trLog("log.sleepTimerOff") : self.trLog("log.sleepTimerMin", Int(clamped)))
         }
     }
 
@@ -348,7 +386,7 @@ public final class FluxHIDManager: @unchecked Sendable {
             guard let self, let channel = self.channel(for: device.dongleKey) else { return }
             let framing = channel.detectedFraming ?? .standard
             _ = self.setProperty(channel: channel, childId: device.childId, property: BragiProtocol.Property.mode, value: mode.rawValue, framing: framing)
-            self.logEvent(deviceName: device.name, kind: .info, detail: "Mode -> \(mode == .hardware ? "Hardware" : "Software")")
+            self.logEvent(deviceName: device.name, kind: .info, detail: self.trLog(mode == .hardware ? "log.modeHardware" : "log.modeSoftware"))
             self.probeAllChannels(fullMetadata: false)
         }
     }
@@ -418,7 +456,7 @@ public final class FluxHIDManager: @unchecked Sendable {
     /// Sends K65 PLUS Wireless (`0x6D60`) lighting over handle `0x01` while keeping the keyboard in Hardware Mode.
     @discardableResult
     public func applyK65PlusWirelessLighting(config: RGBConfig, to device: PeripheralState) -> [String] {
-        guard let channel = channel(for: device.dongleKey) else { return ["No channel"] }
+        guard let channel = channel(for: device.dongleKey) else { return [trLog("log.noChannel")] }
         let framing = channel.detectedFraming ?? .standard
         let pktSize = channel.commandPacketSize
         let child = device.childId
@@ -719,7 +757,7 @@ public final class FluxHIDManager: @unchecked Sendable {
 
     /// Stops root-owned iCUE background services via native macOS Administrator authorization prompt.
     @discardableResult
-    public static func terminateRootICUEServicesWithAdminPrompt() -> (success: Bool, errorMessage: String?) {
+    public static func terminateRootICUEServicesWithAdminPrompt(language: AppLanguage = .english) -> (success: Bool, errorMessage: String?) {
         let status = detectICUEStatus()
         let pids = status.rootBackgroundServices.map { String($0.pid) }.joined(separator: " ")
         let shellCmd: String
@@ -735,12 +773,12 @@ public final class FluxHIDManager: @unchecked Sendable {
         if let script = NSAppleScript(source: appleScriptSource) {
             _ = script.executeAndReturnError(&errorDict)
             if let errorDict {
-                let msg = (errorDict[NSAppleScript.errorMessage] as? String) ?? "Authorization cancelled"
+                let msg = (errorDict[NSAppleScript.errorMessage] as? String) ?? L10n.tr("log.authorizationCancelled", lang: language)
                 return (false, msg)
             }
             return (true, nil)
         }
-        return (false, "Unable to create AppleScript")
+        return (false, L10n.tr("log.unableToCreateAppleScript", lang: language))
     }
 
     public func snapshotDevices() -> [PeripheralState] {
@@ -912,7 +950,7 @@ public final class FluxHIDManager: @unchecked Sendable {
             logEvent(
                 deviceName: desc.productName,
                 kind: .timeout,
-                detail: String(format: "IOHIDDeviceOpen failed (0x%08X)", openResult)
+                detail: trLog("log.openFailed", openResult)
             )
             return
         }
@@ -939,7 +977,7 @@ public final class FluxHIDManager: @unchecked Sendable {
             logEvent(
                 deviceName: desc.productName,
                 kind: .connected,
-                detail: String(format: "Connected (PID 0x%04X, Loc 0x%08X)", desc.productID, desc.locationID)
+                detail: trLog("log.connected", Int(desc.productID), Int(desc.locationID))
             )
             workQueue.async { [weak self] in
                 self?.probeAllChannels(fullMetadata: true)
@@ -969,7 +1007,7 @@ public final class FluxHIDManager: @unchecked Sendable {
         channelsLock.unlock()
 
         if let removedName {
-            logEvent(deviceName: removedName, kind: .disconnected, detail: "Disconnected")
+            logEvent(deviceName: removedName, kind: .disconnected, detail: trLog("log.disconnected"))
         }
         workQueue.async { [weak self] in
             self?.probeAllChannels(fullMetadata: false)
@@ -1376,12 +1414,12 @@ public final class FluxHIDManager: @unchecked Sendable {
         let pidHex = targetDevice.map { String(format: "%04X", $0.pid) }
             ?? channelDesc.map { String(format: "%04X", $0.productID) }
             ?? "1B1C"
-        let deviceName = targetDevice?.name ?? channelDesc?.productName ?? "Bragi Device"
+        let deviceName = targetDevice?.name ?? channelDesc?.productName ?? trLog("log.bragiDevice")
 
         for bit in 0..<32 where ((changedBits >> bit) & 1) == 1 {
             let isPressed = ((bitmask >> bit) & 1) == 1
             let buttonKey = "BRAGI:\(pidHex):\(bit)"
-            let label = "\(deviceName) – HW Button #\(bit + 1)"
+            let label = trLog("log.hwButton", deviceName, bit + 1)
             let event = VendorButtonEvent(
                 buttonKey: buttonKey,
                 displayName: label,
