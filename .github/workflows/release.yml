@@ -74,9 +74,8 @@ jobs:
       # ("mismatched algorithms: client sha1; server sha256"). The system
       # git at /usr/bin/git negotiates the object format correctly.
       - name: Check out homebrew-tap
-        if: steps.version.outputs.prerelease == 'false' && env.HAS_TAP_PAT == 'true'
+        if: steps.version.outputs.prerelease == 'false' && secrets.HOMEBREW_TAP_PAT != ''
         env:
-          HAS_TAP_PAT: ${{ secrets.HOMEBREW_TAP_PAT != '' }}
           TAP_PAT: ${{ secrets.HOMEBREW_TAP_PAT }}
         run: |
           /usr/bin/git clone --depth 1 \
@@ -85,9 +84,8 @@ jobs:
           ls homebrew-tap/Casks/
 
       - name: Update cask version + checksum
-        if: steps.version.outputs.prerelease == 'false' && env.HAS_TAP_PAT == 'true'
+        if: steps.version.outputs.prerelease == 'false' && secrets.HOMEBREW_TAP_PAT != ''
         env:
-          HAS_TAP_PAT: ${{ secrets.HOMEBREW_TAP_PAT != '' }}
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           SHA256="$(cut -d' ' -f1 "dist/FluxHID-${VERSION}-macOS-Universal.zip.sha256")"
@@ -95,9 +93,8 @@ jobs:
           ruby -c homebrew-tap/Casks/fluxhid.rb
 
       - name: Commit cask bump to tap
-        if: steps.version.outputs.prerelease == 'false' && env.HAS_TAP_PAT == 'true'
+        if: steps.version.outputs.prerelease == 'false' && secrets.HOMEBREW_TAP_PAT != ''
         env:
-          HAS_TAP_PAT: ${{ secrets.HOMEBREW_TAP_PAT != '' }}
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           cd homebrew-tap
@@ -112,7 +109,7 @@ jobs:
           /usr/bin/git push
 
       - name: Note when cask update is skipped
-        if: steps.version.outputs.prerelease == 'false' && env.HAS_TAP_PAT != 'true'
+        if: steps.version.outputs.prerelease == 'false' && secrets.HOMEBREW_TAP_PAT == ''
         run: |
           echo "::warning::HOMEBREW_TAP_PAT secret not set — Homebrew cask not updated."
           echo "Set a fine-grained Contents:write PAT for MelikhanKundakci/homebrew-tap,"
