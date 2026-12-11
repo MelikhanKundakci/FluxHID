@@ -9,7 +9,7 @@ final class HIDPPProtocolTests: XCTestCase {
         )
         XCTAssertEqual(short[0], HIDPPProtocol.shortReportID)
         XCTAssertEqual(short.count, 7)
-        XCTAssertEqual(short[3], 0x30) // function 0 | swID 3 << 4
+        XCTAssertEqual(short[3], 0x03) // function 0 high nibble | swID 3
 
         let long = HIDPPProtocol.buildRequest(
             deviceIndex: 1, featureIndex: 0x05, functionID: 1, softwareID: 2,
@@ -17,7 +17,7 @@ final class HIDPPProtocolTests: XCTestCase {
         )
         XCTAssertEqual(long[0], HIDPPProtocol.longReportID)
         XCTAssertEqual(long.count, 20)
-        XCTAssertEqual(long[3], 0x21)
+        XCTAssertEqual(long[3], 0x12)
     }
 
     func testParsesWithAndWithoutReportID() {

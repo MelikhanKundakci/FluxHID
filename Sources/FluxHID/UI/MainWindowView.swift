@@ -8,6 +8,7 @@ enum DashboardTab: String, CaseIterable, Identifiable {
     case lighting
     case profiles
     case diagnostics
+    case about
 
     var id: String { rawValue }
 
@@ -19,6 +20,7 @@ enum DashboardTab: String, CaseIterable, Identifiable {
         case .lighting: return L10n.tr("tab.lighting", lang: language)
         case .profiles: return L10n.tr("tab.profiles", lang: language)
         case .diagnostics: return L10n.tr("tab.diagnostics", lang: language)
+        case .about: return L10n.tr("tab.about", lang: language)
         }
     }
 
@@ -30,6 +32,7 @@ enum DashboardTab: String, CaseIterable, Identifiable {
         case .lighting: return "lightbulb.led.fill"
         case .profiles: return "person.crop.rectangle.stack.fill"
         case .diagnostics: return "waveform.path.ecg"
+        case .about: return "info.circle.fill"
         }
     }
 }
@@ -144,6 +147,8 @@ struct MainWindowView: View {
                     ProfilesView(viewModel: viewModel)
                 case .diagnostics:
                     DiagnosticsView(viewModel: viewModel)
+                case .about:
+                    AboutView(viewModel: viewModel)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)

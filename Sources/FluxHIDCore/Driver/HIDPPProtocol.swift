@@ -59,7 +59,8 @@ public enum HIDPPProtocol {
         bytes[0] = reportID
         bytes[1] = deviceIndex
         bytes[2] = featureIndex
-        bytes[3] = (functionID & 0x0F) | ((softwareID & 0x0F) << 4)
+        // Byte 3: function ID in the high nibble, software ID in the low nibble.
+        bytes[3] = ((functionID & 0x0F) << 4) | (softwareID & 0x0F)
         for (index, byte) in payload.enumerated() {
             bytes[4 + index] = byte
         }
@@ -83,10 +84,15 @@ public enum HIDPPProtocol {
         return Message(
             deviceIndex: deviceIndex,
             featureIndex: featureIndex,
-            functionID: functionAndSw & 0x0F,
-            softwareID: (functionAndSw >> 4) & 0x0F,
+            functionID: (functionAndSw >> 4) & 0x0F,
+            softwareID: functionAndSw & 0x0F,
             parameters: parameters
         )
+    }
+
+    /// Feature IDs travel big-endian in getFeature requests.
+    public static func featureIDBytes(_ id: UInt16) -> [UInt8] {
+        [UInt8(id >> 8), UInt8(id & 0xFF)]
     }
 
     // MARK: - Feature helpers
