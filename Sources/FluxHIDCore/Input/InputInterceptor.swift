@@ -171,6 +171,8 @@ public final class InputInterceptor: @unchecked Sendable {
     /// Called on the main queue for actions that need app-level profile
     /// state (DPI up/down/cycle across the configured stages).
     public var onDPIStageAction: ((MouseButtonAction) -> Void)?
+    /// Called on the main queue for profile cycling bindings.
+    public var onProfileCycleAction: ((Bool) -> Void)?
     public var onMouseButtonObserved: ((Int64) -> Void)?
 
     private static let actionQueue = DispatchQueue(label: "dev.fluxhid.input.actions", qos: .userInteractive)
@@ -470,6 +472,10 @@ public final class InputInterceptor: @unchecked Sendable {
                     DispatchQueue.main.async { [weak self] in
                         self?.onDPIStageAction?(action)
                     }
+                case .nextProfile, .previousProfile:
+                    DispatchQueue.main.async { [weak self] in
+                        self?.onProfileCycleAction?(action == .nextProfile)
+                    }
                 default:
                     Self.actionQueue.async {
                         Self.performMouseButtonAction(action)
@@ -497,7 +503,7 @@ public final class InputInterceptor: @unchecked Sendable {
             NavDebugLog.log("perform action \(action.rawValue)")
         }
         switch action {
-        case .passthrough, .sniperDPI, .dpiUp, .dpiDown, .dpiCycle:
+        case .passthrough, .sniperDPI, .dpiUp, .dpiDown, .dpiCycle, .nextProfile, .previousProfile:
             break
         case .nativeSwipeBack:
             performNativeNavigationSwipe(direction: .back)

@@ -360,6 +360,9 @@ public enum L10n {
         "mouseAction.dpiUp": "DPI Up (next stage)",
         "mouseAction.dpiDown": "DPI Down (previous stage)",
         "mouseAction.dpiCycle": "Cycle DPI Stages",
+        "mouseAction.nextProfile": "Next Profile",
+        "mouseAction.previousProfile": "Previous Profile",
+        "profile.switched": "Profile active: %@",
 
         // Connection-event kind labels
         "evt.connected": "Connected",
@@ -668,6 +671,9 @@ public enum L10n {
         "mouseAction.dpiUp": "DPI erhöhen (nächste Stufe)",
         "mouseAction.dpiDown": "DPI verringern (vorherige Stufe)",
         "mouseAction.dpiCycle": "DPI-Stufen durchschalten",
+        "mouseAction.nextProfile": "Nächstes Profil",
+        "mouseAction.previousProfile": "Vorheriges Profil",
+        "profile.switched": "Profil aktiv: %@",
 
         // Connection-event kind labels
         "evt.connected": "Verbunden",

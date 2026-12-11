@@ -192,6 +192,8 @@ public enum MouseButtonAction: String, Codable, Sendable, CaseIterable, Identifi
     case dpiUp
     case dpiDown
     case dpiCycle
+    case nextProfile
+    case previousProfile
 
     public var id: String { rawValue }
 

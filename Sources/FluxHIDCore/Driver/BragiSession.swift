@@ -165,6 +165,17 @@ final class BragiSession {
 
     // MARK: - Software lighting
 
+    /// Keep-alive (`0x12`) while a device is in software mode; otherwise the
+    /// firmware drops back to hardware mode after a timeout.
+    func keepAlive(childId: UInt8, framing: BragiFraming) {
+        let packet = BragiProtocol.buildPing(
+            childId: childId,
+            framing: framing,
+            packetSize: channel.commandPacketSize
+        )
+        _ = channel.sendFireAndForget(packet: packet)
+    }
+
     func ensureSoftwareLightingOpen(for device: PeripheralState) {
         let framing = self.framing
         let pktSize = channel.commandPacketSize

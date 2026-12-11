@@ -14,6 +14,17 @@
 - Lighting hides the RGB controls when no RGB-capable device is active and
   explains that many devices offer no RGB over Bluetooth (Corsair gate).
 
+### Corsair extras, DPI writes and profile switching
+- Open the Bragi **Usage 2 notification interface** that was previously
+  treated as passive: the extra mouse buttons now arrive as vendor
+  button events and can be detected/assigned like any other button.
+- Corsair applies DPI writes only in software mode. DPI changes now
+  switch the device to software mode, send a 15 s keep-alive, and are
+  restored to hardware mode on quit (before, writes were acknowledged
+  but the firmware kept the onboard value).
+- New mouse-button actions **Next/Previous Profile**; every profile
+  change shows a short non-activating banner under the menu bar.
+
 ### Logitech HID++ support (Bolt, Unifying, Bluetooth)
 - Device discovery with names and battery; DPI read/write with
   device-reported limits; DPI up/down/cycle button actions and Sniper DPI;

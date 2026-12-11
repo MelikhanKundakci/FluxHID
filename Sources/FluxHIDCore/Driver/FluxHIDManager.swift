@@ -238,6 +238,10 @@ public final class FluxHIDManager: @unchecked Sendable {
     private var currentDevices: [PeripheralState] = []
     private var readOnlyPollingDeviceIDs: Set<String> = []
     private var lastVendorButtonMasks: [String: UInt32] = [:]
+    /// Devices the app currently drives in software mode (DPI writes and RGB
+    /// only stick there). Kept alive periodically.
+    private var softwareModeDeviceIDs: Set<String> = []
+    private var bragiKeepAliveTimer: DispatchSourceTimer?
     private var activeRGBConfig: RGBConfig = RGBConfig()
     private var rgbPhase: Double = 0.0
     private var isStarted = false
@@ -290,6 +294,7 @@ public final class FluxHIDManager: @unchecked Sendable {
 
         startPollingTimer(intervalSeconds: currentPollInterval)
         startMouseDPISyncTimer()
+        startBragiKeepAliveTimer()
         startLogitechProbeTimer()
         registerPowerObservers()
     }
@@ -304,6 +309,8 @@ public final class FluxHIDManager: @unchecked Sendable {
         logitechProbeTimer = nil
         dpiSyncTimer?.cancel()
         dpiSyncTimer = nil
+        bragiKeepAliveTimer?.cancel()
+        bragiKeepAliveTimer = nil
         fastDPIProbeWorkItem?.cancel()
         fastDPIProbeWorkItem = nil
         rgbTimer?.cancel()
@@ -411,6 +418,10 @@ public final class FluxHIDManager: @unchecked Sendable {
         workQueue.async { [weak self] in
             guard let self, let channel = self.channel(for: device.dongleKey) else { return }
             let framing = channel.detectedFraming ?? .standard
+            // Hardware mode acknowledges DPI writes but keeps its onboard
+            // value; Corsair only applies them in software mode.
+            _ = session(for: channel).setProperty(childId: device.childId, property: BragiProtocol.Property.mode, value: DeviceMode.software.rawValue, framing: framing)
+            self.markSoftwareMode(device)
             let x = session(for: channel).setProperty(childId: device.childId, property: BragiProtocol.Property.dpiX, value: clampedX, framing: framing)
             let y = session(for: channel).setProperty(childId: device.childId, property: BragiProtocol.Property.dpiY, value: clampedY, framing: framing)
             if x != nil || y != nil {
@@ -446,6 +457,8 @@ public final class FluxHIDManager: @unchecked Sendable {
         workQueue.async { [weak self] in
             guard let self, let channel = self.channel(for: device.dongleKey) else { return }
             let framing = channel.detectedFraming ?? .standard
+            _ = session(for: channel).setProperty(childId: device.childId, property: BragiProtocol.Property.mode, value: DeviceMode.software.rawValue, framing: framing)
+            self.markSoftwareMode(device)
             _ = session(for: channel).setProperty(childId: device.childId, property: BragiProtocol.Property.dpiIndex, value: clampedStage, framing: framing)
             _ = session(for: channel).setProperty(childId: device.childId, property: BragiProtocol.Property.dpiX, value: x, framing: framing)
             _ = session(for: channel).setProperty(childId: device.childId, property: BragiProtocol.Property.dpiY, value: y, framing: framing)
@@ -655,6 +668,7 @@ public final class FluxHIDManager: @unchecked Sendable {
     private func ensureSoftwareLightingOpen(for device: PeripheralState) {
         guard let channel = channel(for: device.dongleKey) else { return }
         session(for: channel).ensureSoftwareLightingOpen(for: device)
+        markSoftwareMode(device)
     }
 
     private func renderAndSendRGBFrame(config: RGBConfig, targets: [PeripheralState]) {
@@ -673,8 +687,8 @@ public final class FluxHIDManager: @unchecked Sendable {
             guard let self else { return }
             self.rgbTimer?.cancel()
             self.rgbTimer = nil
-
             self.channelsLock.lock()
+            self.softwareModeDeviceIDs.removeAll()
             let snapshot = self.currentDevices
             self.channelsLock.unlock()
 
@@ -1051,6 +1065,32 @@ public final class FluxHIDManager: @unchecked Sendable {
         }
     }
 
+    private func startBragiKeepAliveTimer() {
+        bragiKeepAliveTimer?.cancel()
+        let timer = DispatchSource.makeTimerSource(queue: workQueue)
+        timer.schedule(deadline: .now() + .seconds(5), repeating: .seconds(15))
+        timer.setEventHandler { [weak self] in
+            guard let self else { return }
+            self.channelsLock.lock()
+            let ids = self.softwareModeDeviceIDs
+            let devices = self.currentDevices
+            self.channelsLock.unlock()
+            for device in devices where ids.contains(device.id) && device.protocolKind == .bragi {
+                guard let channel = self.channel(for: device.dongleKey) else { continue }
+                let framing = channel.detectedFraming ?? .standard
+                self.session(for: channel).keepAlive(childId: device.childId, framing: framing)
+            }
+        }
+        timer.resume()
+        bragiKeepAliveTimer = timer
+    }
+
+    private func markSoftwareMode(_ device: PeripheralState) {
+        channelsLock.lock()
+        softwareModeDeviceIDs.insert(device.id)
+        channelsLock.unlock()
+    }
+
     private func startMouseDPISyncTimer() {
         dpiSyncTimer?.cancel()
         let timer = DispatchSource.makeTimerSource(queue: workQueue)
@@ -1171,6 +1211,33 @@ public final class FluxHIDManager: @unchecked Sendable {
             }
         }
 
+        // Bragi devices deliver vendor button notifications on the Usage 2
+        // interface (0 output reports). It was previously treated as passive,
+        // so the extra buttons never reached the app.
+        if desc.vendorID == corsairVendorID, desc.primaryUsagePage == bragiUsagePage, desc.primaryUsage == 2 {
+            let endpoint = HIDInterfaceEndpoint(device: device, descriptor: desc)
+            let notifyOpen = endpoint.open()
+            if NavDebugLog.isEnabled {
+                NavDebugLog.log("bragi notify open \(groupKey) -> \(notifyOpen)")
+            }
+            if notifyOpen == kIOReturnSuccess {
+                channelsLock.lock()
+                let channel = (channels[groupKey] as? BragiDeviceChannel) ?? BragiDeviceChannel(groupKey: groupKey)
+                configureBragiChannelCallbacks(channel, groupKey: groupKey)
+                channel.attachEndpoint(endpoint)
+                channels[groupKey] = channel
+                groupKeyDevices[groupKey] = device
+                deviceToGroupKey[ptr] = (groupKey, true)
+                channelsLock.unlock()
+                logEvent(
+                    deviceName: desc.productName,
+                    kind: .info,
+                    detail: "Bragi notification interface (usage 2)"
+                )
+            }
+            return
+        }
+
         let claimingDriver = registry.driver(forVendorID: desc.vendorID, productID: desc.productID, usagePage: desc.primaryUsagePage)
         let claimsControl = claimingDriver?.claimsControlEndpoint(usagePage: desc.primaryUsagePage, usage: desc.primaryUsage) ?? false
         // Best-effort Bluetooth (Phase 6): Corsair Bragi devices paired over
@@ -1261,19 +1328,8 @@ public final class FluxHIDManager: @unchecked Sendable {
         }
 
         channelsLock.lock()
-        let channel = channels[groupKey] ?? BragiDeviceChannel(groupKey: groupKey)
-        channel.onAsyncConnectionChange = { [weak self] _ in
-            guard let self else { return }
-            self.workQueue.async { [weak self] in
-                self?.probeAllChannels(fullMetadata: true)
-            }
-        }
-        channel.onAnyNotifyReport = { [weak self] key in
-            self?.scheduleFastMouseDPIProbe(groupKey: key)
-        }
-        channel.onVendorButtonMask = { [weak self] key, childId, bitmask in
-            self?.handleVendorButtonMask(groupKey: key, childId: childId, bitmask: bitmask)
-        }
+        let channel = (channels[groupKey] as? BragiDeviceChannel) ?? BragiDeviceChannel(groupKey: groupKey)
+        configureBragiChannelCallbacks(channel, groupKey: groupKey)
         channel.attachEndpoint(endpoint)
         channels[groupKey] = channel
         groupKeyDevices[groupKey] = device
@@ -1758,6 +1814,21 @@ public final class FluxHIDManager: @unchecked Sendable {
         return warnings
     }
 
+    private func configureBragiChannelCallbacks(_ channel: BragiDeviceChannel, groupKey: String) {
+        channel.onAsyncConnectionChange = { [weak self] _ in
+            guard let self else { return }
+            self.workQueue.async { [weak self] in
+                self?.probeAllChannels(fullMetadata: true)
+            }
+        }
+        channel.onAnyNotifyReport = { [weak self] key in
+            self?.scheduleFastMouseDPIProbe(groupKey: key)
+        }
+        channel.onVendorButtonMask = { [weak self] key, childId, bitmask in
+            self?.handleVendorButtonMask(groupKey: key, childId: childId, bitmask: bitmask)
+        }
+    }
+
     private func handleVendorButtonMask(groupKey: String, childId: UInt8, bitmask: UInt32) {
         let maskKey = "\(groupKey):\(childId)"
         channelsLock.lock()
@@ -1774,6 +1845,9 @@ public final class FluxHIDManager: @unchecked Sendable {
         guard let previousMask else { return }
         let changedBits = bitmask ^ previousMask
         guard changedBits != 0 else { return }
+        if NavDebugLog.isEnabled {
+            NavDebugLog.log("vendor mask \(groupKey):\(childId) = 0x\(String(bitmask, radix: 16))")
+        }
 
         let targetDevice = devicesSnapshot.first(where: { $0.dongleKey == groupKey && $0.childId == childId && $0.kind != .dongle })
             ?? devicesSnapshot.first(where: { $0.dongleKey == groupKey && $0.kind == .mouse })

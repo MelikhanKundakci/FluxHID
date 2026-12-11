@@ -279,6 +279,10 @@ final class AppViewModel: ObservableObject {
             self?.applyDPIStageAction(action)
         }
 
+        inputInterceptor.onProfileCycleAction = { [weak self] forward in
+            self?.cycleProfile(forward: forward)
+        }
+
         inputInterceptor.onMouseButtonObserved = { [weak self] buttonNumber in
             DispatchQueue.main.async {
                 guard let self else { return }
@@ -434,6 +438,7 @@ final class AppViewModel: ObservableObject {
     // MARK: - Profile & Battery Handling
 
     func activateProfile(_ profile: DeviceProfile) {
+        let changed = settings.activeProfileID != profile.id
         settings.activeProfileID = profile.id
         // Navigation fix: always push the new active profile to the
         // interceptor first (don't rely on commit diff catching the ID
@@ -443,6 +448,20 @@ final class AppViewModel: ObservableObject {
         deviceStore.appendEvent(
             ConnectionEvent(deviceName: profile.name, kind: .info, detail: tr("log.profileActivated"))
         )
+        if changed {
+            ProfileSwitchBanner.show(text: tr("profile.switched", profile.name))
+        }
+    }
+
+    private func cycleProfile(forward: Bool) {
+        let profiles = settings.profiles
+        guard profiles.count > 1,
+              let index = profiles.firstIndex(where: { $0.id == settings.activeProfileID }) else {
+            return
+        }
+        let offset = forward ? 1 : -1
+        let next = profiles[(index + offset + profiles.count) % profiles.count]
+        activateProfile(next)
     }
 
     private func handleFrontAppChanged(bundleID: String) {
@@ -800,6 +819,8 @@ final class AppViewModel: ObservableObject {
                 handleSniperMode(active: true)
             } else if [.dpiUp, .dpiDown, .dpiCycle].contains(binding.action) {
                 applyDPIStageAction(binding.action)
+            } else if binding.action == .nextProfile || binding.action == .previousProfile {
+                cycleProfile(forward: binding.action == .nextProfile)
             } else if binding.action != .passthrough {
                 InputInterceptor.triggerAction(binding.action)
             }
