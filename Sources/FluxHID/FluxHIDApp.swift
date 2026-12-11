@@ -113,6 +113,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         guard let panel else { return }
 
+        // Content can grow/shrink (backlight keyboard appears, RGB devices
+        // disconnect); recompute the fitting size before positioning.
+        if let content = panel.contentView {
+            let fitted = content.fittingSize
+            let width = min(max(fitted.width, 320), 420)
+            let height = min(max(fitted.height, 200), 720)
+            if abs(panel.frame.width - width) > 0.5 || abs(panel.frame.height - height) > 0.5 {
+                panel.setContentSize(NSSize(width: width, height: height))
+            }
+        }
+
         let anchor: NSRect
         if let buttonWindow = button.window {
             anchor = buttonWindow.convertToScreen(button.convert(button.bounds, to: nil))

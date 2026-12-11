@@ -4,6 +4,7 @@ import SwiftUI
 struct MenuBarView: View {
     @ObservedObject var viewModel: AppViewModel
     let onOpenDashboard: () -> Void
+    @State private var backlightDrafts: [String: Double] = [:]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -130,25 +131,57 @@ struct MenuBarView: View {
                 }
             }
 
-            VStack(alignment: .leading, spacing: 4) {
-                HStack {
-                    Text(viewModel.tr("menubar.rgbBrightness"))
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    Text("\(viewModel.activeProfile.rgb.brightnessPercent)%")
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(.secondary)
+            if !viewModel.rgbDevices.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text(viewModel.tr("menubar.rgbBrightness"))
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Text("\(viewModel.activeProfile.rgb.brightnessPercent)%")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                    Slider(
+                        value: Binding(
+                            get: { Double(viewModel.activeProfile.rgb.brightnessPercent) },
+                            set: { viewModel.setBrightnessAll(Int($0)) }
+                        ),
+                        in: 0...100,
+                        step: 5
+                    )
+                    .controlSize(.small)
                 }
-                Slider(
-                    value: Binding(
-                        get: { Double(viewModel.activeProfile.rgb.brightnessPercent) },
-                        set: { viewModel.setBrightnessAll(Int($0)) }
-                    ),
-                    in: 0...100,
-                    step: 5
-                )
-                .controlSize(.small)
+            }
+
+            ForEach(backlightKeyboards) { keyboard in
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text("\(viewModel.tr("lighting.whiteBacklight")) · \(keyboard.name)")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                        Spacer()
+                        Text("\(Int(backlightDrafts[keyboard.id] ?? Double(keyboard.brightnessPercent ?? 0)))%")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                    Slider(
+                        value: Binding(
+                            get: { backlightDrafts[keyboard.id] ?? Double(keyboard.brightnessPercent ?? 0) },
+                            set: { backlightDrafts[keyboard.id] = $0 }
+                        ),
+                        in: 0...100,
+                        step: 5,
+                        onEditingChanged: { editing in
+                            guard !editing else { return }
+                            let value = Int(backlightDrafts[keyboard.id] ?? Double(keyboard.brightnessPercent ?? 0))
+                            viewModel.setDeviceBrightness(value, for: keyboard)
+                            backlightDrafts[keyboard.id] = nil
+                        }
+                    )
+                    .controlSize(.small)
+                }
             }
 
             HStack {
@@ -211,6 +244,10 @@ struct MenuBarView: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
+    }
+
+    private var backlightKeyboards: [PeripheralState] {
+        viewModel.keyboards.filter { $0.capabilities.supportsBrightness && $0.protocolKind == .hidpp }
     }
 
     private func deviceRow(_ device: PeripheralState) -> some View {
