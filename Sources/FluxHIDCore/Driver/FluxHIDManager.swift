@@ -169,6 +169,10 @@ public final class FluxHIDManager: @unchecked Sendable {
     /// Strong IOHIDDevice refs per groupKey for read-only system telemetry
     /// (Bluetooth battery that macOS exposes but Bragi does not answer).
     private var groupKeyDevices: [String: IOHIDDevice] = [:]
+    /// Stable interface identity (`groupKey:page:usage`). Pointer identity
+    /// is not stable across `IOHIDManagerCopyDevices` calls, which made the
+    /// periodic re-enumeration re-open receivers (USB churn).
+    private var knownInterfaces: Set<String> = []
     private var deviceToGroupKey: [UnsafeMutableRawPointer: (key: String, isBragi: Bool)] = [:]
     private var pollTimer: DispatchSourceTimer?
     private var dpiSyncTimer: DispatchSourceTimer?
@@ -276,6 +280,7 @@ public final class FluxHIDManager: @unchecked Sendable {
 
         channelsLock.lock()
         channels.removeAll()
+        knownInterfaces.removeAll()
         logitechChannels.values.forEach { $0.detachAll() }
         logitechChannels.removeAll()
         logitechSessions.removeAll()
@@ -321,14 +326,10 @@ public final class FluxHIDManager: @unchecked Sendable {
     private func enumerateMatchedDevices() {
         guard let mgr = hidManager,
               let devices = IOHIDManagerCopyDevices(mgr) as? Set<IOHIDDevice> else { return }
+        // handleDeviceMatched dedupes by stable interface identity; pointer
+        // identity from CopyDevices differs from the match callback.
         for device in devices {
-            let ptr = Unmanaged.passUnretained(device).toOpaque()
-            channelsLock.lock()
-            let known = deviceToGroupKey[ptr] != nil
-            channelsLock.unlock()
-            if !known {
-                handleDeviceMatched(device)
-            }
+            handleDeviceMatched(device)
         }
     }
 
@@ -950,9 +951,14 @@ public final class FluxHIDManager: @unchecked Sendable {
         // Hot-plug diagnostics: log every newly seen interface once, so a
         // Bluetooth switch that "needs an app restart" can be diagnosed
         // from the event log (match arriving? claimed or passive?).
+        // Dedupe by a stable interface identity; pointer identity differs
+        // between callbacks and IOHIDManagerCopyDevices snapshots.
+        let interfaceKey = "\(groupKey):p\(desc.primaryUsagePage):u\(desc.primaryUsage)"
         channelsLock.lock()
-        let isNewInterface = deviceToGroupKey[ptr] == nil
+        let isNewInterface = !knownInterfaces.contains(interfaceKey)
+        if isNewInterface { knownInterfaces.insert(interfaceKey) }
         channelsLock.unlock()
+        guard isNewInterface else { return }
         if isNewInterface {
             logEvent(
                 deviceName: desc.productName,
@@ -1084,6 +1090,8 @@ public final class FluxHIDManager: @unchecked Sendable {
 
     private func handleDeviceRemoved(_ device: IOHIDDevice) {
         let ptr = Unmanaged.passUnretained(device).toOpaque()
+        let removedDesc = HIDInterfaceEndpoint.readDescriptor(from: device)
+        let removedInterfaceKey = "\(removedDesc.groupKey):p\(removedDesc.primaryUsagePage):u\(removedDesc.primaryUsage)"
 
         channelsLock.lock()
         let entry = deviceToGroupKey.removeValue(forKey: ptr)
@@ -1111,6 +1119,7 @@ public final class FluxHIDManager: @unchecked Sendable {
                 }
             }
         }
+        knownInterfaces.remove(removedInterfaceKey)
         channelsLock.unlock()
 
         if let removedName {
