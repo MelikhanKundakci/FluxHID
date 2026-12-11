@@ -824,9 +824,6 @@ final class AppViewModel: ObservableObject {
 
     /// Per-device override; the shared binding stays as fallback.
     func setMouseButtonBinding(_ binding: MouseButtonBinding, for buttonNumber: Int, deviceKey: String) {
-        if NavDebugLog.isEnabled {
-            NavDebugLog.log("binding set button=\(buttonNumber) action=\(binding.action.rawValue) device=\(deviceKey)")
-        }
         mutateActiveProfile { $0.setBinding(binding, forMouseButton: buttonNumber, deviceKey: deviceKey) }
     }
 

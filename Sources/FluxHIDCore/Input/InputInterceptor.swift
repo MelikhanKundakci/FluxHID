@@ -420,13 +420,6 @@ public final class InputInterceptor: @unchecked Sendable {
         var resolvedMouseKey: String?
         if type == .otherMouseDown, let provider = MouseButtonPressTracker.shared.physicalButtonState {
             let state = provider(mouseButton)
-            if NavDebugLog.isEnabled {
-                switch state {
-                case .pressed(let key): NavDebugLog.log("physical down button=\(mouseButton) pressed=\(key)")
-                case .released: NavDebugLog.log("physical down button=\(mouseButton) released")
-                case .unavailable: NavDebugLog.log("physical down button=\(mouseButton) unavailable")
-                }
-            }
             switch state {
             case .pressed(let deviceKey):
                 resolvedMouseKey = deviceKey
@@ -434,9 +427,6 @@ public final class InputInterceptor: @unchecked Sendable {
                 // The device reports no physically pressed button: this is a
                 // phantom report. Swallow it without running any action.
                 phantomButtons.insert(mouseButton)
-                if NavDebugLog.isEnabled {
-                    NavDebugLog.log("physical check swallowed button=\(mouseButton)")
-                }
                 return nil
             case .unavailable:
                 break
@@ -463,17 +453,8 @@ public final class InputInterceptor: @unchecked Sendable {
             let guarded = CFAbsoluteTimeGetCurrent() < mouseButtonGuardUntil
             os_unfair_lock_unlock(&lock)
             if guarded {
-                if NavDebugLog.isEnabled {
-                    NavDebugLog.log("guard swallowed button=\(mouseButton)")
-                }
                 return nil
             }
-        }
-        if NavDebugLog.isEnabled,
-           type == .otherMouseDown || type == .otherMouseUp || type == .leftMouseDown || type == .rightMouseDown {
-            let device = MouseButtonPressTracker.shared.recentDeviceKey() ?? "nil"
-            let clickState = event.getIntegerValueField(.mouseEventClickState)
-            NavDebugLog.log("tap event type=\(type.rawValue) button=\(mouseButton) device=\(device) clicks=\(clickState)")
         }
         let (effects, decision) = InputDecisionEngine.decide(type: type, event: event, snapshot: snapshot, chatter: chatterFilter)
         dispatchSideEffects(effects)
@@ -567,9 +548,6 @@ public final class InputInterceptor: @unchecked Sendable {
     // MARK: - Synthetic Actions
 
     private static func performMouseButtonAction(_ action: MouseButtonAction) {
-        if NavDebugLog.isEnabled {
-            NavDebugLog.log("perform action \(action.rawValue)")
-        }
         switch action {
         case .passthrough, .sniperDPI, .dpiUp, .dpiDown, .dpiCycle,
              .nextProfile, .previousProfile, .customShortcut, .openTarget:

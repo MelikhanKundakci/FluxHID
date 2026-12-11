@@ -160,7 +160,6 @@ private final class MouseInputMonitor: @unchecked Sendable {
     private let device: IOHIDDevice
     private let buffer = UnsafeMutablePointer<UInt8>.allocate(capacity: 128)
     private var lastRecord: CFAbsoluteTime = 0
-    private var didLogFirstReport = false
     private var buttonElements: [Int: IOHIDElement] = [:]
 
     init(device: IOHIDDevice, groupKey: String) {
@@ -170,9 +169,6 @@ private final class MouseInputMonitor: @unchecked Sendable {
 
     func start() -> Bool {
         let openResult = IOHIDDeviceOpen(device, IOOptionBits(kIOHIDOptionsTypeNone))
-        if NavDebugLog.isEnabled {
-            NavDebugLog.log("mouse monitor open \(groupKey) -> \(openResult)")
-        }
         guard openResult == kIOReturnSuccess else {
             return false
         }
@@ -182,10 +178,6 @@ private final class MouseInputMonitor: @unchecked Sendable {
             guard let context, length > 0 else { return }
             let monitor = Unmanaged<MouseInputMonitor>.fromOpaque(context).takeUnretainedValue()
             let now = CFAbsoluteTimeGetCurrent()
-            if NavDebugLog.isEnabled && !monitor.didLogFirstReport {
-                monitor.didLogFirstReport = true
-                NavDebugLog.log("mouse report \(monitor.groupKey)")
-            }
             guard now - monitor.lastRecord >= 0.05 else { return }
             monitor.lastRecord = now
             MouseButtonPressTracker.shared.record(deviceKey: monitor.groupKey)
@@ -1396,9 +1388,6 @@ public final class FluxHIDManager: @unchecked Sendable {
         if desc.vendorID == corsairVendorID, desc.primaryUsagePage == bragiUsagePage, desc.primaryUsage == 2 {
             let endpoint = HIDInterfaceEndpoint(device: device, descriptor: desc)
             let notifyOpen = endpoint.open()
-            if NavDebugLog.isEnabled {
-                NavDebugLog.log("bragi notify open \(groupKey) -> \(notifyOpen)")
-            }
             if notifyOpen == kIOReturnSuccess {
                 channelsLock.lock()
                 let channel = (channels[groupKey] as? BragiDeviceChannel) ?? BragiDeviceChannel(groupKey: groupKey)
@@ -2033,9 +2022,6 @@ public final class FluxHIDManager: @unchecked Sendable {
         guard let previousMask else { return }
         let changedBits = bitmask ^ previousMask
         guard changedBits != 0 else { return }
-        if NavDebugLog.isEnabled {
-            NavDebugLog.log("vendor mask \(groupKey):\(childId) = 0x\(String(bitmask, radix: 16))")
-        }
 
         let targetDevice = devicesSnapshot.first(where: { $0.dongleKey == groupKey && $0.childId == childId && $0.kind != .dongle })
             ?? devicesSnapshot.first(where: { $0.dongleKey == groupKey && $0.kind == .mouse })

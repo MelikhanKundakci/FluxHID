@@ -32,7 +32,7 @@
 - Ignore side/middle mouse button events for 2 s after the tap starts and
   1.5 s after a device is re-added. Phantom reports from re-enumerating
   devices no longer navigate the frontmost app; swallowed events are
-  logged under the developer input log.
+  logged in the diagnostics event log.
 - New assignable actions: Show Desktop, Launchpad, Spotlight, screenshots
   (area/screen/options), Lock Screen, volume up/down, next/previous
   track, brightness up/down, close window, quit app, fullscreen, window

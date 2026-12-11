@@ -15,7 +15,9 @@ jobs:
         uses: actions/checkout@v7
 
       - name: Run Unit Tests
-        run: swift test
+        # The CGEventTap/AppKit characterization tests share the main run
+        # loop; running them in parallel intermittently crashes xctest.
+        run: swift test --no-parallel
 
       - name: Build Universal App, ZIP & DMG
         run: |
