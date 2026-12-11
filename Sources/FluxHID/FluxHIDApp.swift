@@ -35,11 +35,84 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if viewModel == nil {
             viewModel = AppViewModel()
         }
+        setupMainMenu()
+        installQuitShortcut()
+        viewModel?.$settings
+            .map(\.language)
+            .removeDuplicates()
+            .sink { [weak self] _ in self?.setupMainMenu() }
+            .store(in: &cancellables)
         setupStatusItem()
     }
 
     func applicationWillTerminate(_ notification: Notification) {
         viewModel?.shutdownCleanly()
+    }
+
+    private func installQuitShortcut() {
+        NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            // Cmd+Q can arrive as Option+Q when the profile swaps Cmd/Opt.
+            let isQuitShortcut = event.keyCode == 12
+                && (event.modifierFlags.contains(.command) || event.modifierFlags.contains(.option))
+            if isQuitShortcut {
+                NSApp.terminate(nil)
+                return nil
+            }
+            return event
+        }
+    }
+
+    // MARK: - Main menu
+
+    /// The manual NSApplication entry point has no default menu, so Cmd+Q,
+    /// Cmd+H and text-field editing shortcuts were missing.
+    private func setupMainMenu() {
+        guard let viewModel else { return }
+        let language = viewModel.settings.language
+        let appName = "FluxHID"
+        let mainMenu = NSMenu()
+
+        let appMenuItem = NSMenuItem()
+        mainMenu.addItem(appMenuItem)
+        let appMenu = NSMenu(title: appName)
+        appMenuItem.submenu = appMenu
+        appMenu.addItem(withTitle: L10n.tr("menu.about", lang: language, appName), action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: L10n.tr("menu.hide", lang: language, appName), action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        let hideOthers = appMenu.addItem(withTitle: L10n.tr("menu.hideOthers", lang: language), action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")
+        hideOthers.keyEquivalentModifierMask = [.command, .option]
+        appMenu.addItem(withTitle: L10n.tr("menu.showAll", lang: language), action: #selector(NSApplication.unhideAllApplications(_:)), keyEquivalent: "")
+        appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: L10n.tr("menu.quit", lang: language, appName), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        for item in appMenu.items where item.action != nil {
+            item.target = NSApp
+        }
+
+        let editMenuItem = NSMenuItem()
+        mainMenu.addItem(editMenuItem)
+        let editMenu = NSMenu(title: L10n.tr("menu.edit", lang: language))
+        editMenuItem.submenu = editMenu
+        editMenu.addItem(withTitle: L10n.tr("menu.undo", lang: language), action: Selector(("undo:")), keyEquivalent: "z")
+        let redo = editMenu.addItem(withTitle: L10n.tr("menu.redo", lang: language), action: Selector(("redo:")), keyEquivalent: "z")
+        redo.keyEquivalentModifierMask = [.command, .shift]
+        editMenu.addItem(.separator())
+        editMenu.addItem(withTitle: L10n.tr("menu.cut", lang: language), action: Selector(("cut:")), keyEquivalent: "x")
+        editMenu.addItem(withTitle: L10n.tr("menu.copy", lang: language), action: Selector(("copy:")), keyEquivalent: "c")
+        editMenu.addItem(withTitle: L10n.tr("menu.paste", lang: language), action: Selector(("paste:")), keyEquivalent: "v")
+        editMenu.addItem(withTitle: L10n.tr("menu.selectAll", lang: language), action: Selector(("selectAll:")), keyEquivalent: "a")
+
+        let windowMenuItem = NSMenuItem()
+        mainMenu.addItem(windowMenuItem)
+        let windowMenu = NSMenu(title: L10n.tr("menu.window", lang: language))
+        windowMenuItem.submenu = windowMenu
+        windowMenu.addItem(withTitle: L10n.tr("menu.close", lang: language), action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        windowMenu.addItem(withTitle: L10n.tr("menu.minimize", lang: language), action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        windowMenu.addItem(withTitle: L10n.tr("menu.zoom", lang: language), action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
+        windowMenu.addItem(.separator())
+        windowMenu.addItem(withTitle: L10n.tr("menu.bringAllFront", lang: language), action: #selector(NSApplication.arrangeInFront(_:)), keyEquivalent: "")
+
+        NSApp.mainMenu = mainMenu
+        NSApp.windowsMenu = windowMenu
     }
 
     // MARK: - Status item
