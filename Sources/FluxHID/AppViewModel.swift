@@ -903,6 +903,8 @@ final class AppViewModel: ObservableObject {
                 applyDPIStageAction(binding.action)
             } else if binding.action == .nextProfile || binding.action == .previousProfile {
                 cycleProfile(forward: binding.action == .nextProfile)
+            } else if binding.action == .customShortcut || binding.action == .openTarget {
+                InputInterceptor.triggerBinding(binding)
             } else if binding.action != .passthrough {
                 InputInterceptor.triggerAction(binding.action)
             }

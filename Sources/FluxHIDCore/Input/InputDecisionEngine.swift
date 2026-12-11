@@ -64,6 +64,10 @@ enum InputDecisionEngine {
         case observeMouseButton(Int64)
         /// Perform a bound system action (mouse button down only).
         case performAction(MouseButtonAction)
+        /// Post a recorded key combination.
+        case sendShortcut(KeyShortcut)
+        /// Open an app path, bundle identifier or URL.
+        case openTarget(String)
     }
 
     // MARK: - Entry point
@@ -240,6 +244,18 @@ enum InputDecisionEngine {
 
         guard binding.action != .passthrough else {
             return (effects, .passThrough)
+        }
+
+        if binding.action == .customShortcut, let shortcut = binding.shortcut {
+            let effect = SideEffect.sendShortcut(shortcut)
+            if isDown { effects.append(effect) }
+            return (effects, .swallow(effect))
+        }
+
+        if binding.action == .openTarget, let target = binding.openTarget, !target.isEmpty {
+            let effect = SideEffect.openTarget(target)
+            if isDown { effects.append(effect) }
+            return (effects, .swallow(effect))
         }
 
         if binding.action == .sniperDPI {

@@ -533,6 +533,14 @@ public final class InputInterceptor: @unchecked Sendable {
                 DispatchQueue.main.async { [weak self] in
                     self?.onMouseButtonObserved?(buttonNumber)
                 }
+            case .sendShortcut(let shortcut):
+                Self.actionQueue.async {
+                    Self.sendRecordedShortcut(shortcut)
+                }
+            case .openTarget(let target):
+                Self.actionQueue.async {
+                    Self.openTarget(target)
+                }
             case .performAction(let action):
                 switch action {
                 case .dpiUp, .dpiDown, .dpiCycle:
@@ -570,7 +578,8 @@ public final class InputInterceptor: @unchecked Sendable {
             NavDebugLog.log("perform action \(action.rawValue)")
         }
         switch action {
-        case .passthrough, .sniperDPI, .dpiUp, .dpiDown, .dpiCycle, .nextProfile, .previousProfile:
+        case .passthrough, .sniperDPI, .dpiUp, .dpiDown, .dpiCycle,
+             .nextProfile, .previousProfile, .customShortcut, .openTarget:
             break
         case .nativeSwipeBack:
             performNativeNavigationSwipe(direction: .back)
@@ -650,6 +659,57 @@ public final class InputInterceptor: @unchecked Sendable {
 
     private static func performNativeNavigationSwipe(direction: NavigationSwipeEventBuilder.Direction) {
         SmartNavigationDispatcher.navigate(direction: direction)
+    }
+
+    /// Executes a full binding (used by vendor buttons that bypass the tap).
+    public static func triggerBinding(_ binding: MouseButtonBinding) {
+        actionQueue.async {
+            switch binding.action {
+            case .customShortcut:
+                if let shortcut = binding.shortcut { sendRecordedShortcut(shortcut) }
+            case .openTarget:
+                if let target = binding.openTarget, !target.isEmpty { openTarget(target) }
+            default:
+                performMouseButtonAction(binding.action)
+            }
+        }
+    }
+
+    private static func sendRecordedShortcut(_ shortcut: KeyShortcut) {
+        guard let source = CGEventSource(stateID: .hidSystemState),
+              let down = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(shortcut.keyCode), keyDown: true),
+              let up = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(shortcut.keyCode), keyDown: false) else {
+            return
+        }
+        let flags = CGEventFlags(rawValue: shortcut.modifiers)
+        down.setIntegerValueField(.eventSourceUserData, value: syntheticEventTag)
+        up.setIntegerValueField(.eventSourceUserData, value: syntheticEventTag)
+        down.flags = flags
+        up.flags = flags
+        down.post(tap: .cghidEventTap)
+        up.post(tap: .cghidEventTap)
+    }
+
+    private static func openTarget(_ target: String) {
+        let trimmed = target.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        if let url = URL(string: trimmed), url.scheme != nil {
+            NSWorkspace.shared.open(url)
+            return
+        }
+        let path = (trimmed as NSString).expandingTildeInPath
+        if FileManager.default.fileExists(atPath: path) {
+            NSWorkspace.shared.open(URL(fileURLWithPath: path))
+            return
+        }
+        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: trimmed) {
+            NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
+            return
+        }
+        let appPath = "/Applications/\(trimmed).app"
+        if FileManager.default.fileExists(atPath: appPath) {
+            NSWorkspace.shared.open(URL(fileURLWithPath: appPath))
+        }
     }
 
     private static func sendKeyShortcut(keyCode: CGKeyCode, flags: CGEventFlags) {

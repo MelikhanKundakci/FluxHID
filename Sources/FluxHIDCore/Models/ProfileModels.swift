@@ -217,6 +217,8 @@ public enum MouseButtonAction: String, Codable, Sendable, CaseIterable, Identifi
     case selectAll
     case undo
     case redo
+    case customShortcut
+    case openTarget
 
     public var id: String { rawValue }
 
@@ -225,14 +227,36 @@ public enum MouseButtonAction: String, Codable, Sendable, CaseIterable, Identifi
     }
 }
 
+/// Recorded key combination for the `.customShortcut` action.
+public struct KeyShortcut: Codable, Equatable, Hashable, Sendable {
+    public var keyCode: UInt16
+    /// `CGEventFlags` raw value (command/option/control/shift/function).
+    public var modifiers: UInt64
+
+    public init(keyCode: UInt16, modifiers: UInt64 = 0) {
+        self.keyCode = keyCode
+        self.modifiers = modifiers
+    }
+}
+
 /// Binding assigned to a mouse button: either a system action or a custom macro.
 public struct MouseButtonBinding: Codable, Equatable, Sendable, Hashable {
     public var action: MouseButtonAction
     public var macroID: UUID?
+    public var shortcut: KeyShortcut?
+    /// Absolute app path, bundle identifier or URL for `.openTarget`.
+    public var openTarget: String?
 
-    public init(action: MouseButtonAction = .passthrough, macroID: UUID? = nil) {
+    public init(
+        action: MouseButtonAction = .passthrough,
+        macroID: UUID? = nil,
+        shortcut: KeyShortcut? = nil,
+        openTarget: String? = nil
+    ) {
         self.action = action
         self.macroID = macroID
+        self.shortcut = shortcut
+        self.openTarget = openTarget
     }
 
     public var isMacro: Bool {

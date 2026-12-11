@@ -229,4 +229,27 @@ final class SettingsAndLocalizationTests: XCTestCase {
         XCTAssertEqual(decoded.deviceVendorButtonBindings, profile.deviceVendorButtonBindings)
     }
 
+    func testCustomShortcutAndOpenTargetBindingsSurviveRoundTrip() throws {
+        var profile = DeviceProfile(name: "Custom")
+        let shortcut = KeyShortcut(keyCode: 2, modifiers: 1_048_576) // ⌘D
+        profile.setBinding(
+            MouseButtonBinding(action: .customShortcut, shortcut: shortcut),
+            forMouseButton: 3,
+            deviceKey: "device-a"
+        )
+        profile.setBinding(
+            MouseButtonBinding(action: .openTarget, openTarget: "https://example.com"),
+            forMouseButton: 4,
+            deviceKey: "device-a"
+        )
+
+        let data = try JSONEncoder().encode(profile)
+        let decoded = try JSONDecoder().decode(DeviceProfile.self, from: data)
+        XCTAssertEqual(decoded.binding(forMouseButton: 3, deviceKey: "device-a").shortcut, shortcut)
+        XCTAssertEqual(
+            decoded.binding(forMouseButton: 4, deviceKey: "device-a").openTarget,
+            "https://example.com"
+        )
+    }
+
 }

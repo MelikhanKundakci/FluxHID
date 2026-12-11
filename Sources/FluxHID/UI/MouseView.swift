@@ -1,11 +1,15 @@
+import AppKit
 import FluxHIDCore
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct MouseView: View {
     @ObservedObject var viewModel: AppViewModel
     @State private var selectedMouseID: String?
     @State private var selectedStageIndex: Int = 0
     @State private var linkLiveXY: Bool = true
+    @State private var recordingShortcutRow: String?
+    @State private var shortcutMonitor: Any?
 
     private var selectedMouse: PeripheralState? {
         if let selectedMouseID, let found = viewModel.mice.first(where: { $0.id == selectedMouseID }) {
@@ -46,6 +50,7 @@ struct MouseView: View {
         }
         .onDisappear {
             viewModel.stopMouseButtonCapture()
+            stopShortcutRecording()
         }
     }
 
@@ -348,6 +353,7 @@ struct MouseView: View {
 
             buttonBindingRow(
                 title: viewModel.tr("mouse.btnBack"),
+                rowKey: "back",
                 binding: Binding(
                     get: { binding(for: 3) },
                     set: { setBinding($0, for: 3) }
@@ -355,6 +361,7 @@ struct MouseView: View {
             )
             buttonBindingRow(
                 title: viewModel.tr("mouse.btnForward"),
+                rowKey: "forward",
                 binding: Binding(
                     get: { binding(for: 4) },
                     set: { setBinding($0, for: 4) }
@@ -362,6 +369,7 @@ struct MouseView: View {
             )
             buttonBindingRow(
                 title: viewModel.tr("mouse.btnMiddle"),
+                rowKey: "middle",
                 binding: Binding(
                     get: { binding(for: 2) },
                     set: { setBinding($0, for: 2) }
@@ -372,6 +380,7 @@ struct MouseView: View {
                 HStack(spacing: 8) {
                     buttonBindingRow(
                         title: viewModel.tr("mouse.dynamicBtn", buttonNumber + 1, buttonNumber),
+                        rowKey: "extra-\(buttonNumber)",
                         binding: Binding(
                             get: { binding(for: buttonNumber) },
                             set: { setBinding($0, for: buttonNumber) }
@@ -392,6 +401,7 @@ struct MouseView: View {
                 HStack(spacing: 8) {
                     buttonBindingRow(
                         title: friendlyVendorButtonTitle(for: vendorKey),
+                        rowKey: "vendor-\(vendorKey)",
                         binding: Binding(
                             get: { viewModel.vendorBinding(for: vendorKey, device: selectedMouse) },
                             set: { value in
@@ -457,25 +467,165 @@ struct MouseView: View {
         return key
     }
 
-    private func buttonBindingRow(title: String, binding: Binding<MouseButtonBinding>) -> some View {
-        HStack {
-            Text(title)
-            Spacer()
-            Picker("", selection: binding) {
-                ForEach(MouseButtonAction.allCases) { action in
-                    Text(action.displayName(in: viewModel.settings.language))
-                        .tag(MouseButtonBinding(action: action, macroID: nil))
-                }
-                if !viewModel.settings.macros.isEmpty {
-                    Divider()
-                    ForEach(viewModel.settings.macros) { macro in
-                        Text("Macro: \(macro.name)")
-                            .tag(MouseButtonBinding(action: .passthrough, macroID: macro.id))
+    private func buttonBindingRow(
+        title: String,
+        rowKey: String,
+        binding: Binding<MouseButtonBinding>
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(title)
+                Spacer()
+                Picker("", selection: Binding(
+                    get: { selectionKey(for: binding.wrappedValue) },
+                    set: { key in
+                        if key.hasPrefix("macro:"), let id = UUID(uuidString: String(key.dropFirst(6))) {
+                            binding.wrappedValue = MouseButtonBinding(action: .passthrough, macroID: id)
+                        } else if let action = MouseButtonAction(rawValue: key) {
+                            var updated = binding.wrappedValue
+                            updated.action = action
+                            updated.macroID = nil
+                            if action != .customShortcut { updated.shortcut = nil }
+                            if action != .openTarget { updated.openTarget = nil }
+                            binding.wrappedValue = updated
+                        }
+                    }
+                )) {
+                    ForEach(MouseButtonAction.allCases) { action in
+                        Text(action.displayName(in: viewModel.settings.language))
+                            .tag(action.rawValue)
+                    }
+                    if !viewModel.settings.macros.isEmpty {
+                        Divider()
+                        ForEach(viewModel.settings.macros) { macro in
+                            Text("Macro: \(macro.name)")
+                                .tag("macro:\(macro.id.uuidString)")
+                        }
                     }
                 }
+                .labelsHidden()
+                .frame(maxWidth: 260)
             }
-            .labelsHidden()
-            .frame(maxWidth: 260)
+
+            if binding.wrappedValue.action == .customShortcut {
+                HStack(spacing: 8) {
+                    Text(shortcutLabel(binding.wrappedValue.shortcut))
+                        .font(.caption.monospaced())
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button(recordingShortcutRow == rowKey
+                        ? viewModel.tr("mouse.shortcutPress")
+                        : viewModel.tr("mouse.shortcutRecord")) {
+                        if recordingShortcutRow == rowKey {
+                            stopShortcutRecording()
+                        } else {
+                            startShortcutRecording(for: rowKey, binding: binding)
+                        }
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .tint(recordingShortcutRow == rowKey ? .orange : .cyan)
+                }
+            }
+
+            if binding.wrappedValue.action == .openTarget {
+                HStack(spacing: 8) {
+                    TextField(
+                        viewModel.tr("mouse.openTargetPlaceholder"),
+                        text: Binding(
+                            get: { binding.wrappedValue.openTarget ?? "" },
+                            set: { binding.wrappedValue.openTarget = $0 }
+                        )
+                    )
+                    .textFieldStyle(.roundedBorder)
+                    Button(viewModel.tr("mouse.chooseApp")) {
+                        chooseApplication { path in
+                            binding.wrappedValue.openTarget = path
+                        }
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+            }
+        }
+    }
+
+    private func selectionKey(for binding: MouseButtonBinding) -> String {
+        if let macroID = binding.macroID {
+            return "macro:\(macroID.uuidString)"
+        }
+        return binding.action.rawValue
+    }
+
+    private func startShortcutRecording(for rowKey: String, binding: Binding<MouseButtonBinding>) {
+        stopShortcutRecording()
+        recordingShortcutRow = rowKey
+        shortcutMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown]) { event in
+            if event.keyCode == 53 { // Escape cancels
+                stopShortcutRecording()
+                return nil
+            }
+            if event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty {
+                return nil
+            }
+            binding.wrappedValue.action = .customShortcut
+            binding.wrappedValue.macroID = nil
+            binding.wrappedValue.shortcut = KeyShortcut(
+                keyCode: event.keyCode,
+                modifiers: cgFlags(from: event.modifierFlags).rawValue
+            )
+            stopShortcutRecording()
+            return nil
+        }
+    }
+
+    private func stopShortcutRecording() {
+        if let monitor = shortcutMonitor {
+            NSEvent.removeMonitor(monitor)
+        }
+        shortcutMonitor = nil
+        recordingShortcutRow = nil
+    }
+
+    private func cgFlags(from modifiers: NSEvent.ModifierFlags) -> CGEventFlags {
+        var flags: CGEventFlags = []
+        if modifiers.contains(.command) { flags.insert(.maskCommand) }
+        if modifiers.contains(.option) { flags.insert(.maskAlternate) }
+        if modifiers.contains(.control) { flags.insert(.maskControl) }
+        if modifiers.contains(.shift) { flags.insert(.maskShift) }
+        if modifiers.contains(.function) { flags.insert(.maskSecondaryFn) }
+        return flags
+    }
+
+    private func shortcutLabel(_ shortcut: KeyShortcut?) -> String {
+        guard let shortcut else { return viewModel.tr("mouse.shortcutNone") }
+        let flags = CGEventFlags(rawValue: shortcut.modifiers)
+        var text = ""
+        if flags.contains(.maskControl) { text += "⌃" }
+        if flags.contains(.maskAlternate) { text += "⌥" }
+        if flags.contains(.maskShift) { text += "⇧" }
+        if flags.contains(.maskCommand) { text += "⌘" }
+        if let event = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(shortcut.keyCode), keyDown: true),
+           let nsEvent = NSEvent(cgEvent: event),
+           let characters = nsEvent.charactersIgnoringModifiers,
+           let first = characters.unicodeScalars.first,
+           first.value >= 32,
+           !characters.isEmpty {
+            text += characters.uppercased()
+        } else {
+            text += "Key \(shortcut.keyCode)"
+        }
+        return text
+    }
+
+    private func chooseApplication(_ completion: @escaping (String) -> Void) {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.application]
+        panel.directoryURL = URL(fileURLWithPath: "/Applications", isDirectory: true)
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        if panel.runModal() == .OK, let url = panel.url {
+            completion(url.path)
         }
     }
 }
