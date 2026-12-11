@@ -309,7 +309,7 @@ public final class InputInterceptor: @unchecked Sendable {
         }
     }
 
-    public func updateProfile(_ newProfile: DeviceProfile, macros: [MacroDefinition]) {
+    public func pushSnapshot(_ newProfile: DeviceProfile, macros: [MacroDefinition]) {
         os_unfair_lock_lock(&lock)
         profile = newProfile
         macrosByID = Dictionary(uniqueKeysWithValues: macros.map { ($0.id, $0) })

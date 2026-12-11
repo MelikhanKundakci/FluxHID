@@ -100,7 +100,7 @@ struct KeyboardView: View {
                     viewModel.tr("kb.enableChatter"),
                     isOn: Binding(
                         get: { viewModel.activeProfile.antiChatterEnabled },
-                        set: { viewModel.activeProfile.antiChatterEnabled = $0 }
+                        set: { value in viewModel.mutateActiveProfile { $0.antiChatterEnabled = value } }
                     )
                 )
 
@@ -115,7 +115,7 @@ struct KeyboardView: View {
                     Slider(
                         value: Binding(
                             get: { viewModel.activeProfile.debounceThresholdMs },
-                            set: { viewModel.activeProfile.debounceThresholdMs = $0 }
+                            set: { value in viewModel.mutateActiveProfile { $0.debounceThresholdMs = value } }
                         ),
                         in: 0...120,
                         step: 5
@@ -257,14 +257,14 @@ struct KeyboardView: View {
                     viewModel.tr("kb.swapCmdOpt"),
                     isOn: Binding(
                         get: { viewModel.activeProfile.swapCommandOption },
-                        set: { viewModel.activeProfile.swapCommandOption = $0 }
+                        set: { value in viewModel.mutateActiveProfile { $0.swapCommandOption = value } }
                     )
                 )
                 Toggle(
                     viewModel.tr("kb.capsToEsc"),
                     isOn: Binding(
                         get: { viewModel.activeProfile.capsLockToEscape },
-                        set: { viewModel.activeProfile.capsLockToEscape = $0 }
+                        set: { value in viewModel.mutateActiveProfile { $0.capsLockToEscape = value } }
                     )
                 )
             }

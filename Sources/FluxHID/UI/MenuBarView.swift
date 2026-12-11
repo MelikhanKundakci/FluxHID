@@ -108,7 +108,7 @@ struct MenuBarView: View {
                         viewModel.tr("menubar.antiChatter", Int(viewModel.activeProfile.debounceThresholdMs)),
                         isOn: Binding(
                             get: { viewModel.activeProfile.antiChatterEnabled },
-                            set: { viewModel.activeProfile.antiChatterEnabled = $0 }
+                            set: { value in viewModel.mutateActiveProfile { $0.antiChatterEnabled = value } }
                         )
                     )
                     .toggleStyle(.switch)

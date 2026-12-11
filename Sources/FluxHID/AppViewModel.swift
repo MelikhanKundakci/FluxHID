@@ -20,12 +20,13 @@ final class AppViewModel: ObservableObject {
     var connectionEvents: [ConnectionEvent] { deviceStore.connectionEvents }
     var lowBatteryBannerDevice: String? { deviceStore.lowBatteryBannerDevice }
 
-    // Single writable truth. didSet still drives engine pushes in 4c-1;
-    // Phase 4c-2 replaces it with an explicit commit(old:) diff.
+    // Single writable truth. didSet captures the previous value and routes
+    // through commit(old:) (Phase 4c-2): the diff decides which engines
+    // actually need a push, instead of the old firehose.
     @Published var settings: AppSettings {
         didSet {
             profileStore.apply(settings)
-            handleSettingsDidChange()
+            commit(old: oldValue)
         }
     }
 
@@ -91,9 +92,20 @@ final class AppViewModel: ObservableObject {
 
     // MARK: - Computed Properties
 
+    /// Read-only view of the active profile. Mutations go through
+    /// `mutateActiveProfile(_:)` (Phase 4c-2) so `commit(old:)` sees a
+    /// proper old→new diff; direct `viewModel.activeProfile.x =` writes
+    /// from views are forbidden (they bypassed hardware routing).
     var activeProfile: DeviceProfile {
-        get { settings.activeProfile }
-        set { settings.activeProfile = newValue }
+        settings.activeProfile
+    }
+
+    /// Single entry point for active-profile edits. The closure mutates a
+    /// copy; assignment triggers `commit(old:)` diff routing.
+    func mutateActiveProfile(_ edit: (inout DeviceProfile) -> Void) {
+        var updated = settings.activeProfile
+        edit(&updated)
+        settings.activeProfile = updated
     }
 
     var mice: [PeripheralState] { deviceStore.mice }
@@ -127,6 +139,7 @@ final class AppViewModel: ObservableObject {
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.deviceStore.apply(devices: updated)
+                self.flushPendingHardwareIfNeeded()
                 self.ensureDefaultMenuBarSelection(for: updated)
                 self.checkLowBattery(devices: updated)
             }
@@ -259,7 +272,9 @@ final class AppViewModel: ObservableObject {
 
     func activateProfile(_ profile: DeviceProfile) {
         settings.activeProfileID = profile.id
-        applyHardwareProfileSettings(profile)
+        // commit() already routes the ID change; push hardware explicitly
+        // so activation applies immediately (or becomes pending).
+        pushDesiredHardware(profile, force: true)
         deviceStore.appendEvent(
             ConnectionEvent(deviceName: profile.name, kind: .info, detail: tr("log.profileActivated"))
         )
@@ -412,9 +427,7 @@ final class AppViewModel: ObservableObject {
     }
 
     func setPollingRate(_ rate: PollingRate, for device: PeripheralState) {
-        var profile = activeProfile
-        profile.preferredPollingRate = rate
-        activeProfile = profile
+        mutateActiveProfile { $0.preferredPollingRate = rate }
         hidManager.setPollingRate(device: device, rate: rate)
     }
 
@@ -423,16 +436,12 @@ final class AppViewModel: ObservableObject {
     }
 
     func setAngleSnapping(_ enabled: Bool, for device: PeripheralState) {
-        var profile = activeProfile
-        profile.angleSnapping = enabled
-        activeProfile = profile
+        mutateActiveProfile { $0.angleSnapping = enabled }
         hidManager.setAngleSnapping(device: device, enabled: enabled)
     }
 
     func applyRGB(_ config: RGBConfig, to targets: [PeripheralState]? = nil) {
-        var profile = activeProfile
-        profile.rgb = config
-        activeProfile = profile
+        mutateActiveProfile { $0.rgb = config }
         hidManager.applyRGBConfig(config, to: targets)
     }
 
@@ -447,44 +456,40 @@ final class AppViewModel: ObservableObject {
     }
 
     func setPerKeyDebounce(keyCode: UInt16, ms: Double?) {
-        var profile = activeProfile
-        if let ms {
-            profile.perKeyDebounceMs[keyCode] = ms
-        } else {
-            profile.perKeyDebounceMs.removeValue(forKey: keyCode)
+        mutateActiveProfile { profile in
+            if let ms {
+                profile.perKeyDebounceMs[keyCode] = ms
+            } else {
+                profile.perKeyDebounceMs.removeValue(forKey: keyCode)
+            }
         }
-        activeProfile = profile
     }
 
     func addKeyRemap(from: UInt16, to: UInt16) {
         guard from != to else { return }
-        var profile = activeProfile
-        if let existingIdx = profile.keyRemaps.firstIndex(where: { $0.fromKeyCode == from }) {
-            profile.keyRemaps[existingIdx] = KeyRemapRule(id: profile.keyRemaps[existingIdx].id, fromKeyCode: from, toKeyCode: to, isEnabled: true)
-        } else {
-            profile.keyRemaps.append(KeyRemapRule(fromKeyCode: from, toKeyCode: to))
+        mutateActiveProfile { profile in
+            if let existingIdx = profile.keyRemaps.firstIndex(where: { $0.fromKeyCode == from }) {
+                profile.keyRemaps[existingIdx] = KeyRemapRule(id: profile.keyRemaps[existingIdx].id, fromKeyCode: from, toKeyCode: to, isEnabled: true)
+            } else {
+                profile.keyRemaps.append(KeyRemapRule(fromKeyCode: from, toKeyCode: to))
+            }
         }
-        activeProfile = profile
     }
 
     func toggleKeyRemap(id: UUID, enabled: Bool) {
-        var profile = activeProfile
-        if let idx = profile.keyRemaps.firstIndex(where: { $0.id == id }) {
-            profile.keyRemaps[idx].isEnabled = enabled
-            activeProfile = profile
+        mutateActiveProfile { profile in
+            if let idx = profile.keyRemaps.firstIndex(where: { $0.id == id }) {
+                profile.keyRemaps[idx].isEnabled = enabled
+            }
         }
     }
 
     func removeKeyRemap(id: UUID) {
-        var profile = activeProfile
-        profile.keyRemaps.removeAll { $0.id == id }
-        activeProfile = profile
+        mutateActiveProfile { $0.keyRemaps.removeAll { $0.id == id } }
     }
 
     func clearKeyRemaps() {
-        var profile = activeProfile
-        profile.keyRemaps.removeAll()
-        activeProfile = profile
+        mutateActiveProfile { $0.keyRemaps.removeAll() }
     }
 
     func startMouseButtonCapture() {
@@ -499,45 +504,37 @@ final class AppViewModel: ObservableObject {
 
     func addExtraMouseButton(_ buttonNumber: Int) {
         guard buttonNumber >= 5 && buttonNumber <= 31 else { return }
-        var profile = activeProfile
-        if profile.extraMouseButtons[buttonNumber] == nil {
-            profile.setBinding(MouseButtonBinding(action: .passthrough), forMouseButton: buttonNumber)
-            activeProfile = profile
+        mutateActiveProfile { profile in
+            if profile.extraMouseButtons[buttonNumber] == nil {
+                profile.setBinding(MouseButtonBinding(action: .passthrough), forMouseButton: buttonNumber)
+            }
         }
     }
 
     func setMouseButtonBinding(_ binding: MouseButtonBinding, for buttonNumber: Int) {
-        var profile = activeProfile
-        profile.setBinding(binding, forMouseButton: buttonNumber)
-        activeProfile = profile
+        mutateActiveProfile { $0.setBinding(binding, forMouseButton: buttonNumber) }
     }
 
     func removeExtraMouseButton(_ buttonNumber: Int) {
-        var profile = activeProfile
-        profile.removeExtraMouseButton(buttonNumber)
-        activeProfile = profile
+        mutateActiveProfile { $0.removeExtraMouseButton(buttonNumber) }
     }
 
     func setVendorButtonBinding(_ binding: MouseButtonBinding, for key: String) {
-        var profile = activeProfile
-        profile.vendorButtonBindings[key] = binding
-        activeProfile = profile
+        mutateActiveProfile { $0.vendorButtonBindings[key] = binding }
     }
 
     func removeVendorButtonBinding(for key: String) {
-        var profile = activeProfile
-        profile.vendorButtonBindings.removeValue(forKey: key)
-        activeProfile = profile
+        mutateActiveProfile { $0.vendorButtonBindings.removeValue(forKey: key) }
     }
 
     private func handleVendorButtonEvent(_ event: VendorButtonEvent) {
         if event.isPressed {
             lastObservedVendorButton = event
             if isCapturingMouseButton {
-                var profile = activeProfile
-                if profile.vendorButtonBindings[event.buttonKey] == nil {
-                    profile.vendorButtonBindings[event.buttonKey] = MouseButtonBinding(action: .passthrough)
-                    activeProfile = profile
+                mutateActiveProfile { profile in
+                    if profile.vendorButtonBindings[event.buttonKey] == nil {
+                        profile.vendorButtonBindings[event.buttonKey] = MouseButtonBinding(action: .passthrough)
+                    }
                 }
                 stopMouseButtonCapture()
                 return
@@ -711,13 +708,6 @@ final class AppViewModel: ObservableObject {
         }
     }
 
-    private func applyHardwareProfileSettings(_ profile: DeviceProfile) {
-        if let mouse = primaryMouse, let firstStage = profile.dpiStages.first {
-            hidManager.setDPIStage(device: mouse, stageIndex: 0, stage: firstStage)
-            hidManager.setPollingRate(device: mouse, rate: profile.preferredPollingRate)
-        }
-        hidManager.applyRGBConfig(profile.rgb, to: nil)
-    }
 
     private func applyMouseAccelerationIfChanged(disableAccel: Bool, sensitivity: Double) {
         guard lastAppliedMouseAccel != disableAccel || lastAppliedMouseSens != sensitivity else {
@@ -730,15 +720,80 @@ final class AppViewModel: ObservableObject {
         }
     }
 
-    private func handleSettingsDidChange() {
-        let profile = settings.activeProfile
-        hidManager.logLanguage = settings.language
-        inputInterceptor.updateProfile(profile, macros: settings.macros)
-        hidManager.updatePollInterval(settings.pollIntervalSeconds)
-        applyMouseAccelerationIfChanged(
-            disableAccel: profile.disableMouseAcceleration,
-            sensitivity: profile.mouseSensitivity
-        )
+    /// Desired hardware state pushed to the manager when a mouse appears.
+    /// Set on every profile activation/edit; flushed from
+    /// `onDevicesChanged` (bugfix 4c-2 #1: previously a profile activated
+    /// with no mouse connected was silently dropped).
+    private var pendingHardwareProfile: DeviceProfile?
+
+    /// Explicit commit-diff routing (Phase 4c-2). Replaces the old
+    /// didSet firehose (full snapshot push on *any* change):
+    /// - input-relevant fields (active profile fields incl. chatter/
+    ///   remaps/bindings/scroll/accel, or macros) -> snapshot push
+    /// - hardware-relevant edit of the *active* profile -> immediate
+    ///   push if a mouse is present, else pendingDesiredHardware flush
+    /// - globals (language/poll interval) -> only their consumers
+    /// Saving is debounced exactly as before.
+    private func commit(old: AppSettings) {
+        let new = settings
+        if new == old { return }
+
+        let profile = new.activeProfile
+        let oldProfile = old.activeProfile
+
+        if new.language != old.language {
+            hidManager.logLanguage = new.language
+        }
+        if new.pollIntervalSeconds != old.pollIntervalSeconds {
+            hidManager.updatePollInterval(new.pollIntervalSeconds)
+        }
+
+        let inputChanged =
+            new.activeProfileID != old.activeProfileID ||
+            profile.antiChatterEnabled != oldProfile.antiChatterEnabled ||
+            profile.debounceThresholdMs != oldProfile.debounceThresholdMs ||
+            profile.perKeyDebounceMs != oldProfile.perKeyDebounceMs ||
+            profile.keyRemaps != oldProfile.keyRemaps ||
+            profile.swapCommandOption != oldProfile.swapCommandOption ||
+            profile.capsLockToEscape != oldProfile.capsLockToEscape ||
+            profile.sideButtonBack != oldProfile.sideButtonBack ||
+            profile.sideButtonForward != oldProfile.sideButtonForward ||
+            profile.middleButton != oldProfile.middleButton ||
+            profile.extraButton5 != oldProfile.extraButton5 ||
+            profile.extraMouseButtons != oldProfile.extraMouseButtons ||
+            profile.vendorButtonBindings != oldProfile.vendorButtonBindings ||
+            profile.mouseReverseScroll != oldProfile.mouseReverseScroll ||
+            profile.mouseScrollMultiplier != oldProfile.mouseScrollMultiplier ||
+            profile.disableMouseAcceleration != oldProfile.disableMouseAcceleration ||
+            profile.mouseSensitivity != oldProfile.mouseSensitivity ||
+            profile.sniperDPI != oldProfile.sniperDPI ||
+            new.macros != old.macros
+
+        if inputChanged {
+            inputInterceptor.pushSnapshot(profile, macros: new.macros)
+        }
+
+        // Mouse-acceleration side effect stays deduped by its own cache.
+        if profile.disableMouseAcceleration != oldProfile.disableMouseAcceleration ||
+            profile.mouseSensitivity != oldProfile.mouseSensitivity {
+            applyMouseAccelerationIfChanged(
+                disableAccel: profile.disableMouseAcceleration,
+                sensitivity: profile.mouseSensitivity
+            )
+        }
+
+        // Hardware-relevant edits of the active profile go to the manager.
+        // (activateProfile applies directly; this covers slider/picker edits.
+        // DPI stages intentionally only persist until "Apply"/stage
+        // selection, matching the previous MouseView behaviour.)
+        let hardwareChanged =
+            new.activeProfileID != old.activeProfileID ||
+            profile.preferredPollingRate != oldProfile.preferredPollingRate ||
+            profile.angleSnapping != oldProfile.angleSnapping ||
+            profile.rgb != oldProfile.rgb
+        if hardwareChanged {
+            pushDesiredHardware(profile, force: new.activeProfileID != old.activeProfileID)
+        }
 
         // Debounce JSON persistence on background queue for zero UI hitching
         let snapshot = settings
@@ -749,5 +804,27 @@ final class AppViewModel: ObservableObject {
         }
         saveWorkItem = item
         backgroundQueue.asyncAfter(deadline: .now() + 0.25, execute: item)
+    }
+
+    /// Pushes desired hardware settings to the manager now if a primary
+    /// mouse exists, otherwise remembers them as pending (flushed when a
+    /// mouse appears — bugfix 4c-2 #1). Includes angle snapping
+    /// (bugfix 4c-2 #2: previously skipped on profile switch).
+    private func pushDesiredHardware(_ profile: DeviceProfile, force: Bool = false) {
+        pendingHardwareProfile = profile
+        guard let mouse = primaryMouse else { return }
+        if let firstStage = profile.dpiStages.first {
+            hidManager.setDPIStage(device: mouse, stageIndex: 0, stage: firstStage)
+        }
+        hidManager.setPollingRate(device: mouse, rate: profile.preferredPollingRate)
+        hidManager.setAngleSnapping(device: mouse, enabled: profile.angleSnapping)
+        hidManager.applyRGBConfig(profile.rgb, to: nil)
+        pendingHardwareProfile = nil
+    }
+
+    /// Flushes a pending desired-hardware push once a mouse is present.
+    private func flushPendingHardwareIfNeeded() {
+        guard let pending = pendingHardwareProfile, primaryMouse != nil else { return }
+        pushDesiredHardware(pending, force: true)
     }
 }

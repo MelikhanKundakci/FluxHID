@@ -156,9 +156,9 @@ struct MouseView: View {
                 HStack {
                     Toggle(viewModel.tr("mouse.linkXY"), isOn: Binding(
                         get: { viewModel.activeProfile.dpiStages[idx].linkXY },
-                        set: {
-                            viewModel.activeProfile.dpiStages[idx].linkXY = $0
-                            linkLiveXY = $0
+                        set: { value in
+                            viewModel.mutateActiveProfile { $0.dpiStages[idx].linkXY = value }
+                            linkLiveXY = value
                         }
                     ))
                     Spacer()
@@ -179,9 +179,11 @@ struct MouseView: View {
                         value: Binding(
                             get: { Double(viewModel.activeProfile.dpiStages[idx].dpiX) },
                             set: { val in
-                                viewModel.activeProfile.dpiStages[idx].dpiX = Int(val)
-                                if viewModel.activeProfile.dpiStages[idx].linkXY {
-                                    viewModel.activeProfile.dpiStages[idx].dpiY = Int(val)
+                                viewModel.mutateActiveProfile { profile in
+                                    profile.dpiStages[idx].dpiX = Int(val)
+                                    if profile.dpiStages[idx].linkXY {
+                                        profile.dpiStages[idx].dpiY = Int(val)
+                                    }
                                 }
                             }
                         ),
@@ -198,7 +200,7 @@ struct MouseView: View {
                         Slider(
                             value: Binding(
                                 get: { Double(viewModel.activeProfile.dpiStages[idx].dpiY) },
-                                set: { viewModel.activeProfile.dpiStages[idx].dpiY = Int($0) }
+                                set: { value in viewModel.mutateActiveProfile { $0.dpiStages[idx].dpiY = Int(value) } }
                             ),
                             in: 200...18000,
                             step: 50
@@ -212,7 +214,7 @@ struct MouseView: View {
                     Slider(
                         value: Binding(
                             get: { Double(viewModel.activeProfile.sniperDPI) },
-                            set: { viewModel.activeProfile.sniperDPI = Int($0) }
+                            set: { value in viewModel.mutateActiveProfile { $0.sniperDPI = Int(value) } }
                         ),
                         in: 200...3200,
                         step: 50
@@ -231,7 +233,7 @@ struct MouseView: View {
         FluxCard(title: viewModel.tr("mouse.macosSection"), symbol: "cursorarrow.motionlines") {
             Toggle(viewModel.tr("mouse.disableAccel"), isOn: Binding(
                 get: { viewModel.activeProfile.disableMouseAcceleration },
-                set: { viewModel.activeProfile.disableMouseAcceleration = $0 }
+                set: { value in viewModel.mutateActiveProfile { $0.disableMouseAcceleration = value } }
             ))
 
             HStack {
@@ -239,7 +241,7 @@ struct MouseView: View {
                 Slider(
                     value: Binding(
                         get: { viewModel.activeProfile.mouseSensitivity },
-                        set: { viewModel.activeProfile.mouseSensitivity = $0 }
+                        set: { value in viewModel.mutateActiveProfile { $0.mouseSensitivity = value } }
                     ),
                     in: 0.2...3.0,
                     step: 0.05
@@ -251,7 +253,7 @@ struct MouseView: View {
 
             Toggle(viewModel.tr("mouse.reverseScroll"), isOn: Binding(
                 get: { viewModel.activeProfile.mouseReverseScroll },
-                set: { viewModel.activeProfile.mouseReverseScroll = $0 }
+                set: { value in viewModel.mutateActiveProfile { $0.mouseReverseScroll = value } }
             ))
 
             HStack {
@@ -259,7 +261,7 @@ struct MouseView: View {
                 Slider(
                     value: Binding(
                         get: { viewModel.activeProfile.mouseScrollMultiplier },
-                        set: { viewModel.activeProfile.mouseScrollMultiplier = $0 }
+                        set: { value in viewModel.mutateActiveProfile { $0.mouseScrollMultiplier = value } }
                     ),
                     in: 0.5...5.0,
                     step: 0.25
@@ -312,21 +314,21 @@ struct MouseView: View {
                 title: viewModel.tr("mouse.btnBack"),
                 binding: Binding(
                     get: { viewModel.activeProfile.sideButtonBack },
-                    set: { viewModel.activeProfile.sideButtonBack = $0 }
+                    set: { value in viewModel.setMouseButtonBinding(value, for: 3) }
                 )
             )
             buttonBindingRow(
                 title: viewModel.tr("mouse.btnForward"),
                 binding: Binding(
                     get: { viewModel.activeProfile.sideButtonForward },
-                    set: { viewModel.activeProfile.sideButtonForward = $0 }
+                    set: { value in viewModel.setMouseButtonBinding(value, for: 4) }
                 )
             )
             buttonBindingRow(
                 title: viewModel.tr("mouse.btnMiddle"),
                 binding: Binding(
                     get: { viewModel.activeProfile.middleButton },
-                    set: { viewModel.activeProfile.middleButton = $0 }
+                    set: { value in viewModel.setMouseButtonBinding(value, for: 2) }
                 )
             )
 
