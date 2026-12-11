@@ -14,6 +14,21 @@ mkdir -p "$MACOS_DIR" "$RESOURCES_DIR"
 
 EXTRA="${SWIFT_BUILD_FLAGS:-}"
 
+# Central version source (Phase 0): FLUXHID_VERSION env wins, then git tag at
+# HEAD, then the nearest v* tag, then a fallback. BUILD_NUMBER is the commit
+# count (monotonic, never reused) unless FLUXHID_BUILD_NUMBER is set.
+if [[ -n "${FLUXHID_VERSION:-}" ]]; then
+    VERSION="${FLUXHID_VERSION#v}"
+elif git describe --tags --exact-match >/dev/null 2>&1; then
+    VERSION="$(git describe --tags --exact-match | sed 's/^v//')"
+elif git describe --tags >/dev/null 2>&1; then
+    VERSION="$(git describe --tags | sed -E 's/^v([0-9]+\.[0-9]+\.[0-9]+).*/\1/')"
+else
+    VERSION="1.0.2"
+fi
+BUILD_NUMBER="${FLUXHID_BUILD_NUMBER:-$(git rev-list --count HEAD 2>/dev/null || echo 3)}"
+echo "FluxHID version ${VERSION} (build ${BUILD_NUMBER})"
+
 if [[ "${1:-}" == "--native-only" ]]; then
     echo "Building FluxHID (release native)..."
     # shellcheck disable=SC2086
@@ -43,7 +58,7 @@ chmod +x "$MACOS_DIR/FluxHID"
 
 swift "$ROOT_DIR/scripts/generate-icon.swift" "$RESOURCES_DIR/AppIcon.icns" "$ROOT_DIR/docs/assets/fluxhid-icon.png" || true
 
-cat > "$CONTENTS_DIR/Info.plist" << 'EOF'
+cat > "$CONTENTS_DIR/Info.plist" << EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -65,9 +80,9 @@ cat > "$CONTENTS_DIR/Info.plist" << 'EOF'
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.0.2</string>
+    <string>${VERSION}</string>
     <key>CFBundleVersion</key>
-    <string>3</string>
+    <string>${BUILD_NUMBER}</string>
     <key>LSMinimumSystemVersion</key>
     <string>14.0</string>
     <key>LSUIElement</key>

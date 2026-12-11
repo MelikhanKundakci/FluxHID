@@ -2,12 +2,19 @@ import Foundation
 
 /// Generates anonymized Markdown diagnostic reports for GitHub device-support and bug issues.
 public enum DiagnosticsFormatter {
+    /// Marketing version from the app bundle (`CFBundleShortVersionString`), or
+    /// `"unknown"` when running outside a bundle (tests, `swift run`).
+    public static var bundleAppVersion: String {
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "unknown"
+    }
+
     public static func markdownReport(
         devices: [PeripheralState],
         hubWarnings: [USBHubWarning],
         icueStatus: ICUEStatus,
-        appVersion: String = "1.0.0"
+        appVersion: String? = nil
     ) -> String {
+        let appVersion = appVersion ?? bundleAppVersion
         let osVersion = ProcessInfo.processInfo.operatingSystemVersionString
         #if arch(arm64)
         let arch = "arm64 (Apple Silicon)"

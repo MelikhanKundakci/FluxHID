@@ -49,6 +49,41 @@ final class SettingsAndLocalizationTests: XCTestCase {
         XCTAssertEqual(L10n.tr("tab.overview", lang: .german), "Übersicht")
     }
 
+    func testLocalizationKeyParityAcrossAllSupportedLanguages() {
+        // Every key must exist in every supported language; otherwise that
+        // language silently falls back to English (or shows the key name).
+        // Generic over AppLanguage.supportedLanguages: adding a language
+        // automatically extends this test — keep tables complete.
+        let allKeys = L10n.allKeys
+        XCTAssertFalse(allKeys.isEmpty)
+        for lang in AppLanguage.supportedLanguages {
+            XCTAssertEqual(L10n.keys(for: lang), L10n.englishKeys, "Key parity failed for language \(lang.rawValue)")
+            for key in allKeys {
+                XCTAssertNotEqual(L10n.tr(key, lang: lang), key, "Missing \(lang.rawValue) translation for \(key)")
+            }
+        }
+    }
+
+    func testSystemLanguageResolutionCoversSupportedLanguages() {
+        XCTAssertEqual(AppLanguage.system.resolved(preferredLanguages: ["en-US"]), .english)
+        XCTAssertEqual(AppLanguage.system.resolved(preferredLanguages: ["de-DE"]), .german)
+        XCTAssertEqual(AppLanguage.system.resolved(preferredLanguages: ["fr-FR"]), .english)
+        XCTAssertEqual(AppLanguage.system.resolved(preferredLanguages: []), .english)
+        for lang in AppLanguage.supportedLanguages {
+            XCTAssertEqual(AppLanguage.system.resolved(preferredLanguages: ["\(lang.rawValue)-XX"]), lang)
+        }
+    }
+
+    func testMigratedEnumLabelsResolveThroughL10n() {
+        XCTAssertEqual(ConnectionEvent.Kind.connected.label(in: .english), "Connected")
+        XCTAssertEqual(ConnectionEvent.Kind.connected.label(in: .german), "Verbunden")
+        XCTAssertEqual(ConnectionEvent.Kind.icueConflict.label(in: .english), "iCUE Conflict")
+        XCTAssertEqual(ConnectionEvent.Kind.icueConflict.label(in: .german), "iCUE-Konflikt")
+        XCTAssertEqual(ConnectionEvent.Kind.timeout.label(in: .german), "Timeout")
+        XCTAssertEqual(MouseButtonAction.sniperDPI.displayName(in: .english), "Sniper DPI (Hold)")
+        XCTAssertEqual(MouseButtonAction.sniperDPI.displayName(in: .german), "Sniper-DPI (Halten)")
+    }
+
     func testProfileAndKeyRemapDeletion() {
         var profileA = DeviceProfile(name: "A")
         let remap1 = KeyRemapRule(fromKeyCode: 57, toKeyCode: 53)

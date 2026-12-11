@@ -1,6 +1,12 @@
 import Foundation
 
 /// Supported UI language selection.
+///
+/// Adding a language: add a case with its BCP-47 prefix as raw value, add a
+/// translation table in `L10n.tables`, and (for system auto-detection) the
+/// generic prefix match below picks it up automatically. No other code needs
+/// to change; the parity test (`SettingsAndLocalizationTests`) fails until
+/// the new table covers every key.
 public enum AppLanguage: String, Codable, Sendable, CaseIterable, Identifiable {
     case system = "system"
     case english = "en"
@@ -8,25 +14,31 @@ public enum AppLanguage: String, Codable, Sendable, CaseIterable, Identifiable {
 
     public var id: String { rawValue }
 
-    /// Resolves `.system` to `.german` if macOS preferred language starts with `de`, otherwise `.english`.
+    /// All concrete languages (every case except `.system`).
+    public static var supportedLanguages: [AppLanguage] {
+        allCases.filter { $0 != .system }
+    }
+
+    /// Resolves `.system` by matching `Locale.preferredLanguages` against the
+    /// raw-value prefixes of `supportedLanguages`; falls back to English.
     public func resolved(preferredLanguages: [String] = Locale.preferredLanguages) -> AppLanguage {
         switch self {
-        case .english: return .english
-        case .german: return .german
         case .system:
-            let first = (preferredLanguages.first ?? "en").lowercased()
-            if first.hasPrefix("de") {
-                return .german
+            for preferred in preferredLanguages.map({ $0.lowercased() }) {
+                if let match = AppLanguage.supportedLanguages.first(where: { preferred.hasPrefix($0.rawValue) }) {
+                    return match
+                }
             }
             return .english
+        default:
+            return self
         }
     }
 
     public func displayName(in language: AppLanguage) -> String {
-        let resolvedLang = language.resolved()
         switch self {
         case .system:
-            return resolvedLang == .german ? "Auto (System)" : "Auto (System)"
+            return "Auto (System)"
         case .english:
             return "English"
         case .german:
@@ -35,22 +47,57 @@ public enum AppLanguage: String, Codable, Sendable, CaseIterable, Identifiable {
     }
 }
 
-/// Centralized English/German localization table with English as the universal fallback.
+/// Centralized localization tables keyed by `AppLanguage`.
+///
+/// English is the universal fallback: lookup walks
+/// `tables[resolved] -> tables[.english] -> key`. Adding a language means
+/// adding one table to `tables` — `tr`, `resolved`, and the parity test pick
+/// it up generically.
 public enum L10n {
+    /// Keys registered for a concrete language (`.system` resolves first).
+    public static func keys(for lang: AppLanguage) -> Set<String> {
+        Set(table(for: lang).keys)
+    }
+
+    /// Backwards-compatible convenience for the English table.
+    public static var englishKeys: Set<String> { keys(for: .english) }
+
+    /// Backwards-compatible convenience for the German table.
+    public static var germanKeys: Set<String> { keys(for: .german) }
+
+    /// Union of all registered keys across every supported language.
+    public static var allKeys: Set<String> {
+        AppLanguage.supportedLanguages.reduce(into: Set<String>()) { $0.formUnion(keys(for: $1)) }
+    }
+
+    /// Translation table for a resolved language; empty for `.system` callers
+    /// that forgot to resolve (use `tr` instead of accessing tables directly).
+    public static func table(for lang: AppLanguage) -> [String: String] {
+        tables[lang.resolved()] ?? [:]
+    }
+
     public static func tr(_ key: String, lang: AppLanguage) -> String {
         let resolved = lang.resolved()
-        switch resolved {
-        case .german:
-            return de[key] ?? en[key] ?? key
-        case .english, .system:
-            return en[key] ?? key
+        if let value = tables[resolved]?[key] {
+            return value
         }
+        if resolved != .english, let value = tables[.english]?[key] {
+            return value
+        }
+        return key
     }
 
     public static func tr(_ key: String, lang: AppLanguage, _ args: CVarArg...) -> String {
         let format = tr(key, lang: lang)
         return String(format: format, arguments: args)
     }
+
+    /// Translation tables per concrete language. Add one entry per
+    /// `AppLanguage` case (except `.system`); English is the fallback.
+    private static let tables: [AppLanguage: [String: String]] = [
+        .english: en,
+        .german: de,
+    ]
 
     private static let en: [String: String] = [
         // App & Navigation
@@ -278,7 +325,52 @@ public enum L10n {
         "rgb.breathing": "Breathing",
         "rgb.colorCycle": "Color Cycle",
         "rgb.batteryStatus": "Battery Level Indicator",
-        "rgb.off": "Lights Off"
+        "rgb.off": "Lights Off",
+
+        // Mouse button actions
+        "mouseAction.passthrough": "Default (Passthrough)",
+        "mouseAction.nativeSwipeBack": "Navigate Back (Universal)",
+        "mouseAction.nativeSwipeForward": "Navigate Forward (Universal)",
+        "mouseAction.browserBack": "Shortcut Back (⌘←)",
+        "mouseAction.browserForward": "Shortcut Forward (⌘→)",
+        "mouseAction.missionControl": "Mission Control",
+        "mouseAction.appExpose": "App Exposé",
+        "mouseAction.spaceLeft": "Move Left a Space",
+        "mouseAction.spaceRight": "Move Right a Space",
+        "mouseAction.copy": "Copy (⌘C)",
+        "mouseAction.paste": "Paste (⌘V)",
+        "mouseAction.playPause": "Play / Pause",
+        "mouseAction.mute": "Mute Audio",
+        "mouseAction.sniperDPI": "Sniper DPI (Hold)",
+
+        // Connection-event kind labels
+        "evt.connected": "Connected",
+        "evt.disconnected": "Disconnected",
+        "evt.timeout": "Timeout",
+        "evt.icueConflict": "iCUE Conflict",
+        "evt.hubWarning": "USB Hub",
+        "evt.info": "Info",
+
+        // Log & notification strings (manager / app view model; diagnostics
+        // export reuses these texts unchanged)
+        "log.pollRate": "Polling rate -> %@",
+        "log.pollRateLocked": "Polling rate is locked by firmware over wireless",
+        "log.sleepTimerOff": "Sleep timer -> Off",
+        "log.sleepTimerMin": "Sleep timer -> %d min",
+        "log.modeHardware": "Mode -> Hardware",
+        "log.modeSoftware": "Mode -> Software",
+        "log.openFailed": "IOHIDDeviceOpen failed (0x%08X)",
+        "log.connected": "Connected (PID 0x%04X, Loc 0x%08X)",
+        "log.disconnected": "Disconnected",
+        "log.noChannel": "No channel",
+        "log.authorizationCancelled": "Authorization cancelled",
+        "log.unableToCreateAppleScript": "Unable to create AppleScript",
+        "log.bragiDevice": "Bragi Device",
+        "log.hwButton": "%@ – HW Button #%d",
+        "log.profileActivated": "Profile activated",
+        "log.lowBattery": "Low battery: %d%%",
+        "log.lowBatteryBody": "%@: %d%% battery remaining",
+        "log.profileCopySuffix": "Copy"
     ]
 
     private static let de: [String: String] = [
@@ -507,6 +599,51 @@ public enum L10n {
         "rgb.breathing": "Atmen",
         "rgb.colorCycle": "Farbwechsel",
         "rgb.batteryStatus": "Akku-Statusanzeige",
-        "rgb.off": "Licht Aus"
+        "rgb.off": "Licht Aus",
+
+        // Mouse button actions
+        "mouseAction.passthrough": "Standard (Unverändert)",
+        "mouseAction.nativeSwipeBack": "Zurück navigieren (Universal)",
+        "mouseAction.nativeSwipeForward": "Vorwärts navigieren (Universal)",
+        "mouseAction.browserBack": "Tastenkürzel Zurück (⌘←)",
+        "mouseAction.browserForward": "Tastenkürzel Vorwärts (⌘→)",
+        "mouseAction.missionControl": "Mission Control",
+        "mouseAction.appExpose": "App-Exposé",
+        "mouseAction.spaceLeft": "Space nach links",
+        "mouseAction.spaceRight": "Space nach rechts",
+        "mouseAction.copy": "Kopieren (⌘C)",
+        "mouseAction.paste": "Einfügen (⌘V)",
+        "mouseAction.playPause": "Wiedergabe / Pause",
+        "mouseAction.mute": "Stummschalten",
+        "mouseAction.sniperDPI": "Sniper-DPI (Halten)",
+
+        // Connection-event kind labels
+        "evt.connected": "Verbunden",
+        "evt.disconnected": "Getrennt",
+        "evt.timeout": "Timeout",
+        "evt.icueConflict": "iCUE-Konflikt",
+        "evt.hubWarning": "USB Hub",
+        "evt.info": "Info",
+
+        // Log & notification strings (manager / app view model; diagnostics
+        // export reuses these texts unchanged)
+        "log.pollRate": "Polling-Rate -> %@",
+        "log.pollRateLocked": "Polling-Rate ist per Firmware über Funk gesperrt",
+        "log.sleepTimerOff": "Sleep-Timer -> Aus",
+        "log.sleepTimerMin": "Sleep-Timer -> %d Min.",
+        "log.modeHardware": "Modus -> Hardware",
+        "log.modeSoftware": "Modus -> Software",
+        "log.openFailed": "IOHIDDeviceOpen fehlgeschlagen (0x%08X)",
+        "log.connected": "Verbunden (PID 0x%04X, Loc 0x%08X)",
+        "log.disconnected": "Getrennt",
+        "log.noChannel": "Kein Kanal",
+        "log.authorizationCancelled": "Autorisierung abgebrochen",
+        "log.unableToCreateAppleScript": "AppleScript konnte nicht erstellt werden",
+        "log.bragiDevice": "Bragi-Gerät",
+        "log.hwButton": "%@ – HW-Taste #%d",
+        "log.profileActivated": "Profil aktiviert",
+        "log.lowBattery": "Niedriger Akku: %d%%",
+        "log.lowBatteryBody": "%@: noch %d%% Akku",
+        "log.profileCopySuffix": "Kopie"
     ]
 }

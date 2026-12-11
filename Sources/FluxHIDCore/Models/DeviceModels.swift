@@ -468,15 +468,7 @@ public struct ConnectionEvent: Identifiable, Equatable, Sendable {
         case info
 
         public func label(in language: AppLanguage = .english) -> String {
-            let de = language.resolved() == .german
-            switch self {
-            case .connected: return de ? "Verbunden" : "Connected"
-            case .disconnected: return de ? "Getrennt" : "Disconnected"
-            case .timeout: return "Timeout"
-            case .icueConflict: return de ? "iCUE-Konflikt" : "iCUE Conflict"
-            case .hubWarning: return "USB Hub"
-            case .info: return "Info"
-            }
+            L10n.tr("evt.\(rawValue)", lang: language)
         }
     }
 
