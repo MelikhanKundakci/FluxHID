@@ -28,6 +28,9 @@ struct MouseView: View {
             .padding(24)
         }
         .navigationTitle(viewModel.tr("tab.mouse"))
+        .onDisappear {
+            viewModel.stopMouseButtonCapture()
+        }
     }
 
     private var hardwareCard: some View {
@@ -257,7 +260,42 @@ struct MouseView: View {
     }
 
     private var buttonBindingsCard: some View {
-        FluxCard(title: viewModel.tr("mouse.buttonsSection"), symbol: "hand.tap.fill") {
+        FluxCard(
+            title: viewModel.tr("mouse.buttonsSection"),
+            symbol: "hand.tap.fill",
+            headerAccessory: {
+                HStack(spacing: 8) {
+                    Button {
+                        if viewModel.isCapturingMouseButton {
+                            viewModel.stopMouseButtonCapture()
+                        } else {
+                            viewModel.startMouseButtonCapture()
+                        }
+                    } label: {
+                        Label(
+                            viewModel.isCapturingMouseButton
+                                ? viewModel.tr("mouse.detectingButton")
+                                : viewModel.tr("mouse.detectButton"),
+                            systemImage: viewModel.isCapturingMouseButton ? "dot.radiowaves.left.and.right" : "record.circle"
+                        )
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(viewModel.isCapturingMouseButton ? .orange : .cyan)
+                    .controlSize(.small)
+
+                    Menu {
+                        ForEach(5...15, id: \.self) { buttonNumber in
+                            Button(viewModel.tr("mouse.dynamicBtn", buttonNumber + 1, buttonNumber)) {
+                                viewModel.addExtraMouseButton(buttonNumber)
+                            }
+                        }
+                    } label: {
+                        Label(viewModel.tr("mouse.addButtonMenu"), systemImage: "plus")
+                    }
+                    .controlSize(.small)
+                }
+            }
+        ) {
             buttonBindingRow(
                 title: viewModel.tr("mouse.btnBack"),
                 binding: Binding(
@@ -279,31 +317,83 @@ struct MouseView: View {
                     set: { viewModel.activeProfile.middleButton = $0 }
                 )
             )
-            buttonBindingRow(
-                title: viewModel.tr("mouse.btnExtra5"),
-                binding: Binding(
-                    get: { viewModel.activeProfile.extraButton5 },
-                    set: { viewModel.activeProfile.extraButton5 = $0 }
-                )
-            )
+
+            ForEach(viewModel.activeProfile.configuredExtraButtonNumbers, id: \.self) { buttonNumber in
+                HStack(spacing: 8) {
+                    buttonBindingRow(
+                        title: viewModel.tr("mouse.dynamicBtn", buttonNumber + 1, buttonNumber),
+                        binding: Binding(
+                            get: { viewModel.activeProfile.binding(forMouseButton: buttonNumber) },
+                            set: { viewModel.setMouseButtonBinding($0, for: buttonNumber) }
+                        )
+                    )
+                    Button(role: .destructive) {
+                        viewModel.removeExtraMouseButton(buttonNumber)
+                    } label: {
+                        Image(systemName: "trash")
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(.red)
+                    .controlSize(.small)
+                }
+            }
+
+            ForEach(viewModel.activeProfile.vendorButtonBindings.keys.sorted(), id: \.self) { vendorKey in
+                HStack(spacing: 8) {
+                    buttonBindingRow(
+                        title: friendlyVendorButtonTitle(for: vendorKey),
+                        binding: Binding(
+                            get: { viewModel.activeProfile.vendorButtonBindings[vendorKey] ?? MouseButtonBinding(action: .passthrough) },
+                            set: { viewModel.setVendorButtonBinding($0, for: vendorKey) }
+                        )
+                    )
+                    Button(role: .destructive) {
+                        viewModel.removeVendorButtonBinding(for: vendorKey)
+                    } label: {
+                        Image(systemName: "trash")
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(.red)
+                    .controlSize(.small)
+                }
+            }
 
             Divider()
 
-            HStack(spacing: 8) {
-                Image(systemName: viewModel.lastObservedMouseButton == nil ? "computermouse" : "checkmark.circle.fill")
-                    .foregroundStyle(viewModel.lastObservedMouseButton == nil ? Color.secondary : Color.cyan)
-                if let btnIndex = viewModel.lastObservedMouseButton {
-                    Text(viewModel.tr("mouse.lastButton", Int(btnIndex) + 1, Int(btnIndex)))
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 8) {
+                    let hasDetected = (viewModel.lastObservedMouseButton != nil || viewModel.lastObservedVendorButton != nil)
+                    Image(systemName: hasDetected ? "checkmark.circle.fill" : "computermouse")
+                        .foregroundStyle(hasDetected ? Color.cyan : Color.secondary)
+                    if let btnIndex = viewModel.lastObservedMouseButton {
+                        Text(viewModel.tr("mouse.lastButton", Int(btnIndex) + 1, Int(btnIndex)))
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.cyan)
+                    } else if viewModel.lastObservedVendorButton == nil {
+                        Text(viewModel.tr("mouse.pressToTest"))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                }
+                if let vendorEvt = viewModel.lastObservedVendorButton {
+                    Text(viewModel.tr("mouse.lastVendorButton", vendorEvt.displayName))
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(.cyan)
-                } else {
-                    Text(viewModel.tr("mouse.pressToTest"))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
                 }
-                Spacer()
+                Text(viewModel.tr("mouse.multiButtonHint"))
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
             }
         }
+    }
+
+    private func friendlyVendorButtonTitle(for key: String) -> String {
+        let parts = key.split(separator: ":")
+        if parts.count == 3, let bit = Int(parts[2]) {
+            return viewModel.tr("mouse.hwButton", bit + 1, String(parts[1]))
+        }
+        return key
     }
 
     private func buttonBindingRow(title: String, binding: Binding<MouseButtonBinding>) -> some View {

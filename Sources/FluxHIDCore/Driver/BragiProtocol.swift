@@ -85,6 +85,7 @@ public enum BragiProtocol {
     // MARK: - Errors & Notifications
     public static let errorNotSupported: UInt8 = 0x05
     public static let notificationInputPrefix: UInt8 = 0x01
+    public static let notificationButtonEvent: UInt8 = 0x02
     public static let notificationConnectionStatus: UInt8 = 0x36
 
     // MARK: - Packet Builders
@@ -499,6 +500,29 @@ public enum BragiProtocol {
             return true
         }
         return false
+    }
+
+    /// Parses Bragi Usage 2 async vendor button/key state reports into `(childId, 32-bit bitmask)`.
+    public static func parseButtonEventNotification(_ report: [UInt8]) -> (childId: UInt8, bitmask: UInt32)? {
+        if report.count >= 7 && report[0] == 0x00 && (report[1] == notificationInputPrefix || report[1] <= 0x07) && report[1] != 0 && report[2] == notificationButtonEvent {
+            let child = report[1] == notificationInputPrefix ? UInt8(0) : (report[1] & 0x07)
+            let mask = UInt32(report[3])
+                | (UInt32(report[4]) << 8)
+                | (UInt32(report[5]) << 16)
+                | (UInt32(report[6]) << 24)
+            return (child, mask)
+        }
+        guard report.count >= 6,
+              (report[0] == notificationInputPrefix || (report[0] >= 0x01 && report[0] <= 0x07)),
+              report[1] == notificationButtonEvent else {
+            return nil
+        }
+        let child = report[0] == notificationInputPrefix ? UInt8(0) : (report[0] & 0x07)
+        let mask = UInt32(report[2])
+            | (UInt32(report[3]) << 8)
+            | (UInt32(report[4]) << 16)
+            | (UInt32(report[5]) << 24)
+        return (child, mask)
     }
 
     public static func parseHexColor(_ hex: String) -> (r: UInt8, g: UInt8, b: UInt8) {

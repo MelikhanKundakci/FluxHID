@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.0.1 (2026-12-11)
+
+- **Crash Fix (Side-Button Navigation):** Fixed an `EXC_BREAKPOINT` (`_dispatch_assert_queue_fail`) crash triggered when `SmartNavigationDispatcher` queried `HIToolbox` (`TISCopyCurrentKeyboardLayoutInputSource` / `TISGetInputSourceProperty`) from a background queue. Keyboard layout lookup now dispatches safely on the main thread, and navigation skips self-targeting when FluxHID itself is the frontmost window.
+- **Universal Multi-Button Mouse & Vendor Button Support:** Added dynamic configuration for macOS HID mouse buttons 3–32 across all brands (live **Detect Button** capture + manual **Add Button** selector), plus asynchronous Corsair Bragi `0xFF42` Usage 2 vendor hardware button detection.
+- **UI & Remapper Improvements:** Renamed universal Back/Forward actions cleanly, added live button detection feedback, and expanded keyboard remapping options (F13–F19, Numpad).
+
 ## v1.0.0 (2026-12-11)
 
 - Rebranded from early prototype to **FluxHID** (`dev.fluxhid.app`), trademark-clean and ready for public release.

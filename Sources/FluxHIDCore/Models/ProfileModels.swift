@@ -247,6 +247,8 @@ public struct DeviceProfile: Codable, Equatable, Identifiable, Sendable {
     public var sideButtonForward: MouseButtonBinding
     public var middleButton: MouseButtonBinding
     public var extraButton5: MouseButtonBinding
+    public var extraMouseButtons: [Int: MouseButtonBinding]
+    public var vendorButtonBindings: [String: MouseButtonBinding]
 
     // Keyboard
     public var antiChatterEnabled: Bool
@@ -275,6 +277,8 @@ public struct DeviceProfile: Codable, Equatable, Identifiable, Sendable {
         case sideButtonForward
         case middleButton
         case extraButton5
+        case extraMouseButtons
+        case vendorButtonBindings
         case antiChatterEnabled
         case debounceThresholdMs
         case perKeyDebounceMs
@@ -300,6 +304,8 @@ public struct DeviceProfile: Codable, Equatable, Identifiable, Sendable {
         sideButtonForward: MouseButtonBinding = MouseButtonBinding(action: .nativeSwipeForward),
         middleButton: MouseButtonBinding = MouseButtonBinding(action: .passthrough),
         extraButton5: MouseButtonBinding = MouseButtonBinding(action: .passthrough),
+        extraMouseButtons: [Int: MouseButtonBinding] = [:],
+        vendorButtonBindings: [String: MouseButtonBinding] = [:],
         antiChatterEnabled: Bool = true,
         debounceThresholdMs: Double = 40.0,
         perKeyDebounceMs: [UInt16: Double] = [:],
@@ -323,6 +329,8 @@ public struct DeviceProfile: Codable, Equatable, Identifiable, Sendable {
         self.sideButtonForward = sideButtonForward
         self.middleButton = middleButton
         self.extraButton5 = extraButton5
+        self.extraMouseButtons = extraMouseButtons
+        self.vendorButtonBindings = vendorButtonBindings
         self.antiChatterEnabled = antiChatterEnabled
         self.debounceThresholdMs = debounceThresholdMs
         self.perKeyDebounceMs = perKeyDebounceMs
@@ -348,7 +356,14 @@ public struct DeviceProfile: Codable, Equatable, Identifiable, Sendable {
         self.sideButtonBack = try container.decodeIfPresent(MouseButtonBinding.self, forKey: .sideButtonBack) ?? MouseButtonBinding(action: .nativeSwipeBack)
         self.sideButtonForward = try container.decodeIfPresent(MouseButtonBinding.self, forKey: .sideButtonForward) ?? MouseButtonBinding(action: .nativeSwipeForward)
         self.middleButton = try container.decodeIfPresent(MouseButtonBinding.self, forKey: .middleButton) ?? MouseButtonBinding(action: .passthrough)
-        self.extraButton5 = try container.decodeIfPresent(MouseButtonBinding.self, forKey: .extraButton5) ?? MouseButtonBinding(action: .passthrough)
+        let decodedExtra5 = try container.decodeIfPresent(MouseButtonBinding.self, forKey: .extraButton5) ?? MouseButtonBinding(action: .passthrough)
+        self.extraButton5 = decodedExtra5
+        var decodedExtra = try container.decodeIfPresent([Int: MouseButtonBinding].self, forKey: .extraMouseButtons) ?? [:]
+        if decodedExtra[5] == nil && (decodedExtra5.action != .passthrough || decodedExtra5.isMacro) {
+            decodedExtra[5] = decodedExtra5
+        }
+        self.extraMouseButtons = decodedExtra
+        self.vendorButtonBindings = try container.decodeIfPresent([String: MouseButtonBinding].self, forKey: .vendorButtonBindings) ?? [:]
         self.antiChatterEnabled = try container.decodeIfPresent(Bool.self, forKey: .antiChatterEnabled) ?? true
         self.debounceThresholdMs = try container.decodeIfPresent(Double.self, forKey: .debounceThresholdMs) ?? 40.0
         self.perKeyDebounceMs = try container.decodeIfPresent([UInt16: Double].self, forKey: .perKeyDebounceMs) ?? [:]
@@ -356,6 +371,45 @@ public struct DeviceProfile: Codable, Equatable, Identifiable, Sendable {
         self.capsLockToEscape = try container.decodeIfPresent(Bool.self, forKey: .capsLockToEscape) ?? false
         self.keyRemaps = try container.decodeIfPresent([KeyRemapRule].self, forKey: .keyRemaps) ?? []
         self.rgb = try container.decodeIfPresent(RGBConfig.self, forKey: .rgb) ?? RGBConfig()
+    }
+
+    public func binding(forMouseButton buttonNumber: Int) -> MouseButtonBinding {
+        switch buttonNumber {
+        case 2: return middleButton
+        case 3: return sideButtonBack
+        case 4: return sideButtonForward
+        case 5:
+            return extraMouseButtons[5] ?? extraButton5
+        default:
+            return extraMouseButtons[buttonNumber] ?? MouseButtonBinding(action: .passthrough)
+        }
+    }
+
+    public mutating func setBinding(_ binding: MouseButtonBinding, forMouseButton buttonNumber: Int) {
+        switch buttonNumber {
+        case 2: middleButton = binding
+        case 3: sideButtonBack = binding
+        case 4: sideButtonForward = binding
+        case 5:
+            extraButton5 = binding
+            extraMouseButtons[5] = binding
+        default:
+            if buttonNumber >= 5 && buttonNumber <= 31 {
+                extraMouseButtons[buttonNumber] = binding
+            }
+        }
+    }
+
+    public mutating func removeExtraMouseButton(_ buttonNumber: Int) {
+        guard buttonNumber >= 5 else { return }
+        extraMouseButtons.removeValue(forKey: buttonNumber)
+        if buttonNumber == 5 {
+            extraButton5 = MouseButtonBinding(action: .passthrough)
+        }
+    }
+
+    public var configuredExtraButtonNumbers: [Int] {
+        extraMouseButtons.keys.filter { $0 >= 5 && $0 <= 31 }.sorted()
     }
 
     public mutating func sanitize() {

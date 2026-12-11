@@ -108,12 +108,59 @@ final class DriverAndDiagnosticsTests: XCTestCase {
           "debounceThresholdMs": 40,
           "sideButtonBack": { "action": "nativeSwipeBack" },
           "sideButtonForward": { "action": "nativeSwipeForward" },
-          "middleButton": { "action": "passthrough" }
+          "middleButton": { "action": "passthrough" },
+          "extraButton5": { "action": "sniperDPI" }
         }
         """.data(using: .utf8)!
         let decoded = try SettingsStore.decodeProfile(from: legacyProfileJSON)
         XCTAssertEqual(decoded.name, "Legacy")
-        XCTAssertEqual(decoded.extraButton5, MouseButtonBinding(action: .passthrough))
+        XCTAssertEqual(decoded.extraButton5, MouseButtonBinding(action: .sniperDPI))
+        XCTAssertEqual(decoded.binding(forMouseButton: 5), MouseButtonBinding(action: .sniperDPI))
         XCTAssertEqual(decoded.sideButtonBack.action, .nativeSwipeBack)
+    }
+
+    func testDynamicMultiButtonMouseAndVendorButtonRoundTrip() throws {
+        var profile = DeviceProfile(name: "MMO")
+        for btn in 5...11 {
+            profile.setBinding(MouseButtonBinding(action: btn % 2 == 0 ? .copy : .paste), forMouseButton: btn)
+        }
+        profile.vendorButtonBindings["BRAGI:2B32:6"] = MouseButtonBinding(action: .missionControl)
+        XCTAssertEqual(profile.configuredExtraButtonNumbers, [5, 6, 7, 8, 9, 10, 11])
+
+        let encoded = try SettingsStore.encodeProfile(profile)
+        let decoded = try SettingsStore.decodeProfile(from: encoded)
+        XCTAssertEqual(decoded.binding(forMouseButton: 10), MouseButtonBinding(action: .copy))
+        XCTAssertEqual(decoded.binding(forMouseButton: 11), MouseButtonBinding(action: .paste))
+        XCTAssertEqual(decoded.vendorButtonBindings["BRAGI:2B32:6"], MouseButtonBinding(action: .missionControl))
+
+        decoded.configuredExtraButtonNumbers.forEach { _ in }
+        profile.removeExtraMouseButton(10)
+        XCTAssertEqual(profile.binding(forMouseButton: 10), MouseButtonBinding(action: .passthrough))
+    }
+
+    func testBragiParseButtonEventNotification() {
+        let standardReport: [UInt8] = [0x01, 0x02, 0x40, 0x01, 0x00, 0x00]
+        let parsed = BragiProtocol.parseButtonEventNotification(standardReport)
+        XCTAssertEqual(parsed?.childId, 0)
+        XCTAssertEqual(parsed?.bitmask, 0x00000140)
+
+        let zeroPrefixed: [UInt8] = [0x00, 0x03, 0x02, 0x08, 0x00, 0x00, 0x00]
+        let parsedZero = BragiProtocol.parseButtonEventNotification(zeroPrefixed)
+        XCTAssertEqual(parsedZero?.childId, 3)
+        XCTAssertEqual(parsedZero?.bitmask, 0x00000008)
+
+        let connectionNote: [UInt8] = [0x01, 0x36, 0x02, 0x00, 0x00, 0x00]
+        XCTAssertNil(BragiProtocol.parseButtonEventNotification(connectionNote))
+    }
+
+    func testResolveLayoutBackForwardKeyCodeSafeFromBackgroundQueue() {
+        let exp = expectation(description: "Background queue layout resolution completes on main thread safely")
+        var resolvedCode: CGKeyCode = 0
+        DispatchQueue.global(qos: .userInitiated).async {
+            resolvedCode = SmartNavigationDispatcher.resolveLayoutBackForwardKeyCode(direction: .back)
+            exp.fulfill()
+        }
+        wait(for: [exp], timeout: 3.0)
+        XCTAssertTrue([33, 41].contains(resolvedCode))
     }
 }

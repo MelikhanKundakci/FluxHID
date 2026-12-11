@@ -27,6 +27,8 @@ final class AppViewModel: ObservableObject {
     @Published var testTypingText: String = ""
     @Published var statusBannerMessage: String?
     @Published var lastObservedMouseButton: Int64?
+    @Published var lastObservedVendorButton: VendorButtonEvent?
+    @Published var isCapturingMouseButton: Bool = false
 
     private let settingsStore = SettingsStore()
     private let hidManager = FluxHIDManager()
@@ -161,7 +163,21 @@ final class AppViewModel: ObservableObject {
 
         inputInterceptor.onMouseButtonObserved = { [weak self] buttonNumber in
             DispatchQueue.main.async {
-                self?.lastObservedMouseButton = buttonNumber
+                guard let self else { return }
+                self.lastObservedMouseButton = buttonNumber
+                if self.isCapturingMouseButton {
+                    let btn = Int(buttonNumber)
+                    if btn >= 5 {
+                        self.addExtraMouseButton(btn)
+                    }
+                    self.stopMouseButtonCapture()
+                }
+            }
+        }
+
+        hidManager.onVendorButtonEvent = { [weak self] event in
+            DispatchQueue.main.async {
+                self?.handleVendorButtonEvent(event)
             }
         }
     }
@@ -480,6 +496,75 @@ final class AppViewModel: ObservableObject {
         activeProfile = profile
     }
 
+    func startMouseButtonCapture() {
+        isCapturingMouseButton = true
+        inputInterceptor.setMouseButtonCaptureMode(true)
+    }
+
+    func stopMouseButtonCapture() {
+        isCapturingMouseButton = false
+        inputInterceptor.setMouseButtonCaptureMode(false)
+    }
+
+    func addExtraMouseButton(_ buttonNumber: Int) {
+        guard buttonNumber >= 5 && buttonNumber <= 31 else { return }
+        var profile = activeProfile
+        if profile.extraMouseButtons[buttonNumber] == nil {
+            profile.setBinding(MouseButtonBinding(action: .passthrough), forMouseButton: buttonNumber)
+            activeProfile = profile
+        }
+    }
+
+    func setMouseButtonBinding(_ binding: MouseButtonBinding, for buttonNumber: Int) {
+        var profile = activeProfile
+        profile.setBinding(binding, forMouseButton: buttonNumber)
+        activeProfile = profile
+    }
+
+    func removeExtraMouseButton(_ buttonNumber: Int) {
+        var profile = activeProfile
+        profile.removeExtraMouseButton(buttonNumber)
+        activeProfile = profile
+    }
+
+    func setVendorButtonBinding(_ binding: MouseButtonBinding, for key: String) {
+        var profile = activeProfile
+        profile.vendorButtonBindings[key] = binding
+        activeProfile = profile
+    }
+
+    func removeVendorButtonBinding(for key: String) {
+        var profile = activeProfile
+        profile.vendorButtonBindings.removeValue(forKey: key)
+        activeProfile = profile
+    }
+
+    private func handleVendorButtonEvent(_ event: VendorButtonEvent) {
+        if event.isPressed {
+            lastObservedVendorButton = event
+            if isCapturingMouseButton {
+                var profile = activeProfile
+                if profile.vendorButtonBindings[event.buttonKey] == nil {
+                    profile.vendorButtonBindings[event.buttonKey] = MouseButtonBinding(action: .passthrough)
+                    activeProfile = profile
+                }
+                stopMouseButtonCapture()
+                return
+            }
+
+            let binding = activeProfile.vendorButtonBindings[event.buttonKey] ?? MouseButtonBinding(action: .passthrough)
+            if let macroID = binding.macroID, let macro = settings.macros.first(where: { $0.id == macroID }) {
+                MacroRunner.run(macro)
+            } else if binding.action == .sniperDPI {
+                handleSniperMode(active: true)
+            } else if binding.action != .passthrough {
+                InputInterceptor.triggerAction(binding.action)
+            }
+        } else if activeProfile.vendorButtonBindings[event.buttonKey]?.action == .sniperDPI {
+            handleSniperMode(active: false)
+        }
+    }
+
     func addMacro(name: String, text: String) {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
@@ -509,6 +594,12 @@ final class AppViewModel: ObservableObject {
             if settings.profiles[i].extraButton5.macroID == id {
                 settings.profiles[i].extraButton5 = MouseButtonBinding(action: .passthrough)
             }
+            for (btn, binding) in settings.profiles[i].extraMouseButtons where binding.macroID == id {
+                settings.profiles[i].extraMouseButtons[btn] = MouseButtonBinding(action: .passthrough)
+            }
+            for (key, binding) in settings.profiles[i].vendorButtonBindings where binding.macroID == id {
+                settings.profiles[i].vendorButtonBindings[key] = MouseButtonBinding(action: .passthrough)
+            }
         }
     }
 
@@ -537,6 +628,8 @@ final class AppViewModel: ObservableObject {
             sideButtonForward: profile.sideButtonForward,
             middleButton: profile.middleButton,
             extraButton5: profile.extraButton5,
+            extraMouseButtons: profile.extraMouseButtons,
+            vendorButtonBindings: profile.vendorButtonBindings,
             antiChatterEnabled: profile.antiChatterEnabled,
             debounceThresholdMs: profile.debounceThresholdMs,
             perKeyDebounceMs: profile.perKeyDebounceMs,
@@ -597,6 +690,8 @@ final class AppViewModel: ObservableObject {
                 sideButtonForward: imported.sideButtonForward,
                 middleButton: imported.middleButton,
                 extraButton5: imported.extraButton5,
+                extraMouseButtons: imported.extraMouseButtons,
+                vendorButtonBindings: imported.vendorButtonBindings,
                 antiChatterEnabled: imported.antiChatterEnabled,
                 debounceThresholdMs: imported.debounceThresholdMs,
                 perKeyDebounceMs: imported.perKeyDebounceMs,

@@ -149,8 +149,15 @@ public enum L10n {
         "mouse.btnForward": "Side Button Forward (Button 5)",
         "mouse.btnMiddle": "Middle Click (Button 3)",
         "mouse.btnExtra5": "Extra Side Button (Button 6)",
+        "mouse.detectButton": "Detect Button",
+        "mouse.detectingButton": "Press Mouse Button…",
+        "mouse.addButtonMenu": "Add Button",
+        "mouse.dynamicBtn": "Button %d (HID index %d)",
+        "mouse.hwButton": "Hardware Button #%d (0x%@)",
         "mouse.lastButton": "Last detected extra mouse button: Button %d (HID index %d)",
-        "mouse.pressToTest": "Tip: Press any side, middle, or Sniper mouse button right now to verify its button number.",
+        "mouse.lastVendorButton": "Last detected vendor button: %@",
+        "mouse.pressToTest": "Tip: Press any side, middle, or extra mouse button — or click Detect Button above to add it.",
+        "mouse.multiButtonHint": "Supports universal macOS HID mouse buttons (3–32 across all brands) plus Bragi hardware notifications. Dedicated firmware DPI/Profile buttons that do not emit HID events remain hardware-controlled.",
 
         // Keyboard & Macros
         "kb.chatterSection": "Anti-Chatter (Double-Typing Protection)",
@@ -371,8 +378,15 @@ public enum L10n {
         "mouse.btnForward": "Seitentaste Vorwärts (Taste 5)",
         "mouse.btnMiddle": "Mittelklick (Taste 3)",
         "mouse.btnExtra5": "Zusatz-Seitentaste (Taste 6)",
+        "mouse.detectButton": "Taste erkennen",
+        "mouse.detectingButton": "Maustaste drücken…",
+        "mouse.addButtonMenu": "Taste hinzufügen",
+        "mouse.dynamicBtn": "Taste %d (HID-Index %d)",
+        "mouse.hwButton": "Hardware-Taste #%d (0x%@)",
         "mouse.lastButton": "Zuletzt erkannte Zusatz-Maustaste: Taste %d (HID-Index %d)",
-        "mouse.pressToTest": "Tipp: Drücke jetzt eine Seiten-, Mittel- oder Sniper-Taste an der Maus, um ihre Tastennummer live zu prüfen.",
+        "mouse.lastVendorButton": "Zuletzt erkannte Hersteller-Taste: %@",
+        "mouse.pressToTest": "Tipp: Drücke eine beliebige Seiten-, Mittel- oder Zusatztaste – oder klicke oben auf „Taste erkennen“.",
+        "mouse.multiButtonHint": "Unterstützt universell alle macOS-HID-Maustasten (Tasten 3–32 aller Marken) sowie Bragi-Hardware-Events. Reine Firmware-Tasten (z. B. DPI-/Profil-Umschalter ohne HID-Event) bleiben hardwaregesteuert.",
 
         // Keyboard & Macros
         "kb.chatterSection": "Anti-Chatter (Schutz vor Doppeleingaben)",

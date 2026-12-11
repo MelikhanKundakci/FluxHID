@@ -149,6 +149,7 @@ final class BragiDeviceChannel {
     var probedZoneCountByChild: [UInt8: Int] = [:]
 
     var onAsyncConnectionChange: ((String) -> Void)?
+    var onVendorButtonMask: ((String, UInt8, UInt32) -> Void)?
 
     private let ioLock = NSLock()
     private let stateLock = NSLock()
@@ -276,6 +277,10 @@ final class BragiDeviceChannel {
     private func handleNotifyInputReport(_ report: [UInt8]) {
         if BragiProtocol.isConnectionStatusNotification(report) {
             onAsyncConnectionChange?(groupKey)
+            return
+        }
+        if let parsed = BragiProtocol.parseButtonEventNotification(report) {
+            onVendorButtonMask?(groupKey, parsed.childId, parsed.bitmask)
         }
     }
 }

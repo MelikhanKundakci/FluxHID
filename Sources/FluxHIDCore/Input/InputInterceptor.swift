@@ -67,12 +67,20 @@ public enum SmartNavigationDispatcher {
     ]
 
     public static func navigate(direction: NavigationSwipeEventBuilder.Direction) {
-        let frontApp = NSWorkspace.shared.frontmostApplication
-        if let app = frontApp, triggerAXNavigationMenuItem(pid: app.processIdentifier, direction: direction) {
+        let frontInfo: (bundleID: String?, pid: pid_t?) = runOnMainThread {
+            let app = NSWorkspace.shared.frontmostApplication
+            return (app?.bundleIdentifier, app?.processIdentifier)
+        }
+
+        if let ownBundleID = Bundle.main.bundleIdentifier, frontInfo.bundleID == ownBundleID {
             return
         }
 
-        if let bundleID = frontApp?.bundleIdentifier, chromiumOrFirefoxBundleIDs.contains(bundleID) {
+        if let pid = frontInfo.pid, triggerAXNavigationMenuItem(pid: pid, direction: direction) {
+            return
+        }
+
+        if let bundleID = frontInfo.bundleID, chromiumOrFirefoxBundleIDs.contains(bundleID) {
             let arrowKeyCode: CGKeyCode = (direction == .back) ? 123 : 124
             postShortcut(keyCode: arrowKeyCode, flags: .maskCommand)
             return
@@ -80,6 +88,13 @@ public enum SmartNavigationDispatcher {
 
         let keyCode = resolveLayoutBackForwardKeyCode(direction: direction)
         postShortcut(keyCode: keyCode, flags: .maskCommand)
+    }
+
+    private static func runOnMainThread<T>(_ work: () -> T) -> T {
+        if Thread.isMainThread {
+            return work()
+        }
+        return DispatchQueue.main.sync(execute: work)
     }
 
     private static func triggerAXNavigationMenuItem(
@@ -172,28 +187,30 @@ public enum SmartNavigationDispatcher {
 
     /// Resolves the active keyboard layout's virtual keycode for Back/Forward (`⌘Ö`/`⌘Ä` on DE QWERTZ, `⌘[`/`⌘]` on US/EN).
     public static func resolveLayoutBackForwardKeyCode(direction: NavigationSwipeEventBuilder.Direction) -> CGKeyCode {
-        if let inputSource = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue(),
-           let rawData = TISGetInputSourceProperty(inputSource, kTISPropertyUnicodeKeyLayoutData) {
-            let layoutData = unsafeBitCast(rawData, to: CFData.self)
-            if let bytePtr = CFDataGetBytePtr(layoutData) {
-                let kbType = UInt32(LMGetKbdType())
-                return bytePtr.withMemoryRebound(to: UCKeyboardLayout.self, capacity: 1) { layout in
-                    if translateKeyCode(41, layout: layout, kbType: kbType) == "ö",
-                       translateKeyCode(39, layout: layout, kbType: kbType) == "ä" {
-                        return (direction == .back) ? 41 : 39
-                    }
-
-                    let targetChar = (direction == .back) ? "[" : "]"
-                    for code: UInt16 in 0...50 {
-                        if translateKeyCode(code, layout: layout, kbType: kbType) == targetChar {
-                            return CGKeyCode(code)
+        runOnMainThread {
+            if let inputSource = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue(),
+               let rawData = TISGetInputSourceProperty(inputSource, kTISPropertyUnicodeKeyLayoutData) {
+                let layoutData = unsafeBitCast(rawData, to: CFData.self)
+                if let bytePtr = CFDataGetBytePtr(layoutData) {
+                    let kbType = UInt32(LMGetKbdType())
+                    return bytePtr.withMemoryRebound(to: UCKeyboardLayout.self, capacity: 1) { layout in
+                        if translateKeyCode(41, layout: layout, kbType: kbType) == "ö",
+                           translateKeyCode(39, layout: layout, kbType: kbType) == "ä" {
+                            return (direction == .back) ? 41 : 39
                         }
+
+                        let targetChar = (direction == .back) ? "[" : "]"
+                        for code: UInt16 in 0...50 {
+                            if translateKeyCode(code, layout: layout, kbType: kbType) == targetChar {
+                                return CGKeyCode(code)
+                            }
+                        }
+                        return (direction == .back) ? 33 : 30
                     }
-                    return (direction == .back) ? 33 : 30
                 }
             }
+            return (direction == .back) ? 33 : 30
         }
-        return (direction == .back) ? 33 : 30
     }
 
     private static func translateKeyCode(
@@ -253,6 +270,7 @@ public final class InputInterceptor: @unchecked Sendable {
     private var profile: DeviceProfile
     private var macrosByID: [UUID: MacroDefinition] = [:]
     private let chatterFilter: KeyChatterFilter
+    private var isCapturingMouseButton = false
 
     private var eventTap: CFMachPort?
     private var runLoopSource: CFRunLoopSource?
@@ -371,6 +389,18 @@ public final class InputInterceptor: @unchecked Sendable {
             CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes)
         }
         notifyStatsChanged()
+    }
+
+    public func setMouseButtonCaptureMode(_ enabled: Bool) {
+        os_unfair_lock_lock(&lock)
+        isCapturingMouseButton = enabled
+        os_unfair_lock_unlock(&lock)
+    }
+
+    public static func triggerAction(_ action: MouseButtonAction) {
+        actionQueue.async {
+            performMouseButtonAction(action)
+        }
     }
 
     public func updateProfile(_ newProfile: DeviceProfile, macros: [MacroDefinition]) {
@@ -579,16 +609,14 @@ public final class InputInterceptor: @unchecked Sendable {
         }
 
         os_unfair_lock_lock(&lock)
-        let binding: MouseButtonBinding
-        switch buttonNumber {
-        case 2: binding = profile.middleButton
-        case 3: binding = profile.sideButtonBack
-        case 4: binding = profile.sideButtonForward
-        case 5: binding = profile.extraButton5
-        default: binding = MouseButtonBinding(action: .passthrough)
-        }
+        let capturing = isCapturingMouseButton
+        let binding = profile.binding(forMouseButton: Int(buttonNumber))
         let macro = binding.macroID.flatMap { macrosByID[$0] }
         os_unfair_lock_unlock(&lock)
+
+        if capturing {
+            return nil
+        }
 
         if let macro {
             if type == .otherMouseDown {

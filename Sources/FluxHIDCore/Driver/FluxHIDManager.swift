@@ -111,11 +111,29 @@ public enum ICUEProcessFilter {
     }
 }
 
+/// Edge-triggered vendor HID button event reported asynchronously over Bragi Usage 2 reports.
+public struct VendorButtonEvent: Sendable, Equatable {
+    public let buttonKey: String
+    public let displayName: String
+    public let deviceName: String
+    public let bitIndex: Int
+    public let isPressed: Bool
+
+    public init(buttonKey: String, displayName: String, deviceName: String, bitIndex: Int, isPressed: Bool) {
+        self.buttonKey = buttonKey
+        self.displayName = displayName
+        self.deviceName = deviceName
+        self.bitIndex = bitIndex
+        self.isPressed = isPressed
+    }
+}
+
 /// Native IOKit HID manager for discovering and controlling Bragi, Legacy NXP, and Standard HID peripherals.
 public final class FluxHIDManager: @unchecked Sendable {
     public var onDevicesChanged: (([PeripheralState]) -> Void)?
     public var onEventLogged: ((ConnectionEvent) -> Void)?
     public var onHubWarningsChanged: (([USBHubWarning]) -> Void)?
+    public var onVendorButtonEvent: ((VendorButtonEvent) -> Void)?
 
     private var hidThread: Thread?
     private var runLoop: CFRunLoop?
@@ -132,6 +150,7 @@ public final class FluxHIDManager: @unchecked Sendable {
     private var currentPollInterval: Int = 30
     private var currentDevices: [PeripheralState] = []
     private var readOnlyPollingDeviceIDs: Set<String> = []
+    private var lastVendorButtonMasks: [String: UInt32] = [:]
     private var activeRGBConfig: RGBConfig = RGBConfig()
     private var rgbPhase: Double = 0.0
     private var isStarted = false
@@ -831,6 +850,9 @@ public final class FluxHIDManager: @unchecked Sendable {
                 self?.probeAllChannels(fullMetadata: true)
             }
         }
+        channel.onVendorButtonMask = { [weak self] key, childId, bitmask in
+            self?.handleVendorButtonMask(groupKey: key, childId: childId, bitmask: bitmask)
+        }
         channel.attachEndpoint(endpoint)
         channels[groupKey] = channel
         deviceToGroupKey[ptr] = (groupKey, true)
@@ -1256,6 +1278,42 @@ public final class FluxHIDManager: @unchecked Sendable {
             )
         }
         return warnings
+    }
+
+    private func handleVendorButtonMask(groupKey: String, childId: UInt8, bitmask: UInt32) {
+        let maskKey = "\(groupKey):\(childId)"
+        channelsLock.lock()
+        let previousMask = lastVendorButtonMasks[maskKey] ?? 0
+        lastVendorButtonMasks[maskKey] = bitmask
+        let devicesSnapshot = currentDevices
+        let channelDesc = channels[groupKey]?.primaryDescriptor
+        channelsLock.unlock()
+
+        let changedBits = bitmask ^ previousMask
+        guard changedBits != 0 else { return }
+
+        let targetDevice = devicesSnapshot.first(where: { $0.dongleKey == groupKey && $0.childId == childId && $0.kind != .dongle })
+            ?? devicesSnapshot.first(where: { $0.dongleKey == groupKey && $0.kind == .mouse })
+            ?? devicesSnapshot.first(where: { $0.dongleKey == groupKey })
+
+        let pidHex = targetDevice.map { String(format: "%04X", $0.pid) }
+            ?? channelDesc.map { String(format: "%04X", $0.productID) }
+            ?? "1B1C"
+        let deviceName = targetDevice?.name ?? channelDesc?.productName ?? "Bragi Device"
+
+        for bit in 0..<32 where ((changedBits >> bit) & 1) == 1 {
+            let isPressed = ((bitmask >> bit) & 1) == 1
+            let buttonKey = "BRAGI:\(pidHex):\(bit)"
+            let label = "\(deviceName) – HW Button #\(bit + 1)"
+            let event = VendorButtonEvent(
+                buttonKey: buttonKey,
+                displayName: label,
+                deviceName: deviceName,
+                bitIndex: bit,
+                isPressed: isPressed
+            )
+            onVendorButtonEvent?(event)
+        }
     }
 
     private func logEvent(deviceName: String, kind: ConnectionEvent.Kind, detail: String) {
