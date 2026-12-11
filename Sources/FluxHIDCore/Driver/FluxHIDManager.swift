@@ -162,7 +162,7 @@ public final class FluxHIDManager: @unchecked Sendable {
     private var hidManager: IOHIDManager?
 
     private let channelsLock = NSLock()
-    private var channels: [String: BragiDeviceChannel] = [:]
+    private var channels: [String: any HIDChannelProtocol] = [:]
     private var passiveDescriptors: [String: HIDDeviceDescriptor] = [:]
     private var deviceToGroupKey: [UnsafeMutableRawPointer: (key: String, isBragi: Bool)] = [:]
     private var pollTimer: DispatchSourceTimer?
@@ -319,7 +319,7 @@ public final class FluxHIDManager: @unchecked Sendable {
                     framing: framing,
                     packetSize: channel.commandPacketSize
                 )
-                _ = channel.exchange(packet: colorPkt, timeout: 0.3)
+                _ = channel.exchange(packet: colorPkt, expectedCommand: nil, offset: 0, timeout: 0.3)
             }
             self.probeAllChannels(fullMetadata: false)
         }
@@ -468,7 +468,7 @@ public final class FluxHIDManager: @unchecked Sendable {
 
         // 2. Close handle 0x01 cleanly in case a previous transfer left it open
         let closePkt = BragiProtocol.buildCloseHandle(childId: child, handle: BragiProtocol.Handle.generic, framing: framing, packetSize: pktSize)
-        _ = channel.exchange(packet: closePkt, timeout: 0.25)
+        _ = channel.exchange(packet: closePkt, expectedCommand: nil, offset: 0, timeout: 0.25)
 
         // 3. Open handle 0x01 with resource 0x6D60
         let openPkt = BragiProtocol.buildOpenHandle(
@@ -502,7 +502,7 @@ public final class FluxHIDManager: @unchecked Sendable {
             packetSize: pktSize
         )
         for (i, pkt) in chunks.enumerated() {
-            let res = channel.exchange(packet: pkt, timeout: 0.4)
+            let res = channel.exchange(packet: pkt, expectedCommand: nil, offset: 0, timeout: 0.4)
             if case .success((let resp, _)) = res {
                 trace.append(String(format: "chunk%d=[cmd:0x%02X,st:0x%02X]", i, resp[1], resp[2]))
             } else {
@@ -511,7 +511,7 @@ public final class FluxHIDManager: @unchecked Sendable {
         }
 
         // 6. Close handle 0x01 and apply brightness + Hardware Mode
-        _ = channel.exchange(packet: closePkt, timeout: 0.25)
+        _ = channel.exchange(packet: closePkt, expectedCommand: nil, offset: 0, timeout: 0.25)
         _ = setProperty(channel: channel, childId: child, property: BragiProtocol.Property.mode, value: DeviceMode.hardware.rawValue, framing: framing)
         let bright = config.effect == .off ? 0 : UInt16(min(1000, max(0, config.brightnessPercent * 10)))
         let brightOK = setProperty(channel: channel, childId: child, property: BragiProtocol.Property.brightness, value: bright, framing: framing)
@@ -526,7 +526,7 @@ public final class FluxHIDManager: @unchecked Sendable {
 
         _ = setProperty(channel: channel, childId: device.childId, property: BragiProtocol.Property.mode, value: DeviceMode.software.rawValue, framing: framing)
 
-        if channel.lightingLayoutByChild[device.childId] == nil {
+        if channel.lightingLayout(forChild: device.childId) == nil {
             let openPlanar = BragiProtocol.buildOpenHandle(
                 childId: device.childId,
                 handle: BragiProtocol.Handle.lighting,
@@ -535,14 +535,14 @@ public final class FluxHIDManager: @unchecked Sendable {
                 packetSize: pktSize
             )
             var planarOK = false
-            if case .success((let resp, _)) = channel.exchange(packet: openPlanar, timeout: 0.35) {
+            if case .success((let resp, _)) = channel.exchange(packet: openPlanar, expectedCommand: nil, offset: 0, timeout: 0.35) {
                 switch BragiProtocol.parsePropertyResponse(resp, expectedCommand: BragiProtocol.Command.openHandle, framing: framing) {
                 case .success:
                     planarOK = true
                 case .failure(.deviceError(0x03)):
                     let closePkt = BragiProtocol.buildCloseHandle(childId: device.childId, handle: BragiProtocol.Handle.lighting, framing: framing, packetSize: pktSize)
-                    _ = channel.exchange(packet: closePkt, timeout: 0.25)
-                    if case .success((let retryResp, _)) = channel.exchange(packet: openPlanar, timeout: 0.35),
+                    _ = channel.exchange(packet: closePkt, expectedCommand: nil, offset: 0, timeout: 0.25)
+                    if case .success((let retryResp, _)) = channel.exchange(packet: openPlanar, expectedCommand: nil, offset: 0, timeout: 0.35),
                        case .success = BragiProtocol.parsePropertyResponse(retryResp, expectedCommand: BragiProtocol.Command.openHandle, framing: framing) {
                         planarOK = true
                     }
@@ -552,7 +552,7 @@ public final class FluxHIDManager: @unchecked Sendable {
             }
 
             if planarOK {
-                channel.lightingLayoutByChild[device.childId] = .planarRGB
+                channel.setLightingLayout(.planarRGB, forChild: device.childId)
             } else {
                 let openAlt = BragiProtocol.buildOpenHandle(
                     childId: device.childId,
@@ -561,18 +561,18 @@ public final class FluxHIDManager: @unchecked Sendable {
                     framing: framing,
                     packetSize: pktSize
                 )
-                _ = channel.exchange(packet: openAlt, timeout: 0.35)
-                channel.lightingLayoutByChild[device.childId] = .altInterleavedRGB
+                _ = channel.exchange(packet: openAlt, expectedCommand: nil, offset: 0, timeout: 0.35)
+                channel.setLightingLayout(.altInterleavedRGB, forChild: device.childId)
             }
 
             // Probe actual handle size so zone count matches real hardware
             let probePkt = BragiProtocol.buildProbeHandle(childId: device.childId, handle: BragiProtocol.Handle.lighting, framing: framing, packetSize: pktSize)
-            if case .success((let probeResp, _)) = channel.exchange(packet: probePkt, timeout: 0.35),
+            if case .success((let probeResp, _)) = channel.exchange(packet: probePkt, expectedCommand: nil, offset: 0, timeout: 0.35),
                case .success(let byteLen) = BragiProtocol.parseProbeHandleSize(probeResp, framing: framing),
                byteLen >= 3 {
                 let inferredZones = Int(byteLen) / 3
                 if inferredZones > 0 && inferredZones <= 300 {
-                    channel.probedZoneCountByChild[device.childId] = inferredZones
+                    channel.setProbedZoneCount(inferredZones, forChild: device.childId)
                 }
             }
         }
@@ -582,8 +582,8 @@ public final class FluxHIDManager: @unchecked Sendable {
         for dev in targets {
             guard let channel = channel(for: dev.dongleKey) else { continue }
             let framing = channel.detectedFraming ?? .standard
-            let layout = channel.lightingLayoutByChild[dev.childId] ?? .planarRGB
-            let zones = channel.probedZoneCountByChild[dev.childId] ?? dev.capabilities.ledZoneCount
+            let layout = channel.lightingLayout(forChild: dev.childId) ?? .planarRGB
+            let zones = channel.probedZoneCount(forChild: dev.childId) ?? dev.capabilities.ledZoneCount
             let colors = RGBEffectEngine.generateFrame(
                 config: config,
                 zoneCount: zones,
@@ -602,7 +602,7 @@ public final class FluxHIDManager: @unchecked Sendable {
                 _ = channel.sendFireAndForget(packet: packets[0])
             } else {
                 for pkt in packets {
-                    _ = channel.exchange(packet: pkt, timeout: 0.15)
+                    _ = channel.exchange(packet: pkt, expectedCommand: nil, offset: 0, timeout: 0.15)
                 }
             }
         }
@@ -1016,7 +1016,7 @@ public final class FluxHIDManager: @unchecked Sendable {
 
     // MARK: - Bragi & Universal Probing
 
-    private func channel(for groupKey: String) -> BragiDeviceChannel? {
+    private func channel(for groupKey: String) -> (any HIDChannelProtocol)? {
         channelsLock.lock()
         defer { channelsLock.unlock() }
         return channels[groupKey]
@@ -1024,7 +1024,7 @@ public final class FluxHIDManager: @unchecked Sendable {
 
     private func probeAllChannels(fullMetadata: Bool) {
         channelsLock.lock()
-        let channelList = Array(channels.values)
+        let channelList: [any HIDChannelProtocol] = Array(channels.values)
         let passiveList = passiveDescriptors
         let previousStates = Dictionary(uniqueKeysWithValues: currentDevices.map { ($0.id, $0) })
         channelsLock.unlock()
@@ -1033,7 +1033,7 @@ public final class FluxHIDManager: @unchecked Sendable {
         var activeGroupKeys = Set<String>()
 
         for channel in channelList {
-            guard let desc = channel.primaryDescriptor, channel.commandEndpoint != nil else { continue }
+            guard let desc = channel.primaryDescriptor, channel.hasCommandEndpoint else { continue }
             activeGroupKeys.insert(desc.groupKey)
             let known = DriverRegistry.shared.describeDevice(vendorID: desc.vendorID, productID: desc.productID, fallbackName: desc.productName)
             let framing = ensureFraming(for: channel)
@@ -1184,7 +1184,7 @@ public final class FluxHIDManager: @unchecked Sendable {
     }
 
     private func probeEndpointDevice(
-        channel: BragiDeviceChannel,
+        channel: any HIDChannelProtocol,
         dongleDesc: HIDDeviceDescriptor,
         childId: UInt8,
         framing: BragiFraming,
@@ -1258,7 +1258,7 @@ public final class FluxHIDManager: @unchecked Sendable {
             supportsRGB: known.supportsLighting,
             supportsSubdevices: false,
             supportsSleepTimer: isK65Plus || known.kind == .mouse,
-            ledZoneCount: channel.probedZoneCountByChild[childId] ?? known.ledZoneCount
+            ledZoneCount: channel.probedZoneCount(forChild: childId) ?? known.ledZoneCount
         )
 
         return PeripheralState(
@@ -1291,7 +1291,7 @@ public final class FluxHIDManager: @unchecked Sendable {
         )
     }
 
-    private func ensureFraming(for channel: BragiDeviceChannel) -> BragiFraming {
+    private func ensureFraming(for channel: any HIDChannelProtocol) -> BragiFraming {
         if let existing = channel.detectedFraming {
             return existing
         }
@@ -1310,7 +1310,7 @@ public final class FluxHIDManager: @unchecked Sendable {
     }
 
     private func getProperty(
-        channel: BragiDeviceChannel,
+        channel: any HIDChannelProtocol,
         childId: UInt8,
         property: UInt8,
         framing: BragiFraming
@@ -1336,7 +1336,7 @@ public final class FluxHIDManager: @unchecked Sendable {
 
     @discardableResult
     private func setProperty(
-        channel: BragiDeviceChannel,
+        channel: any HIDChannelProtocol,
         childId: UInt8,
         property: UInt8,
         value: UInt16,
@@ -1349,7 +1349,7 @@ public final class FluxHIDManager: @unchecked Sendable {
             framing: framing,
             packetSize: channel.commandPacketSize
         )
-        switch channel.exchange(packet: pkt, timeout: 0.4) {
+        switch channel.exchange(packet: pkt, expectedCommand: nil, offset: 0, timeout: 0.4) {
         case .success((let report, _)):
             if case .success = BragiProtocol.parsePropertyResponse(report, expectedCommand: BragiProtocol.Command.set, framing: framing) {
                 return true
@@ -1360,14 +1360,14 @@ public final class FluxHIDManager: @unchecked Sendable {
         }
     }
 
-    private func readFirmware(channel: BragiDeviceChannel, childId: UInt8, framing: BragiFraming) -> String? {
+    private func readFirmware(channel: any HIDChannelProtocol, childId: UInt8, framing: BragiFraming) -> String? {
         guard let res = getProperty(channel: channel, childId: childId, property: BragiProtocol.Property.appVersion, framing: framing) else {
             return nil
         }
         return BragiProtocol.formatFirmwareVersion(res.value)
     }
 
-    private func readRadioFirmware(channel: BragiDeviceChannel, childId: UInt8, framing: BragiFraming) -> String? {
+    private func readRadioFirmware(channel: any HIDChannelProtocol, childId: UInt8, framing: BragiFraming) -> String? {
         guard let res = getProperty(channel: channel, childId: childId, property: BragiProtocol.Property.radioAppVersion, framing: framing) else {
             return nil
         }

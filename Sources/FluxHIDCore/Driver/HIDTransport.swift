@@ -139,8 +139,42 @@ final class HIDInterfaceEndpoint {
     }
 }
 
+/// Serialized request/response channel for one physical dongle or wired
+/// device. Protocol extracted in Phase 3 so probing/transport logic can be
+/// exercised against `FakeHIDChannel` in tests without IOKit hardware.
+///
+/// The concrete `BragiDeviceChannel` implements it; callers (manager,
+/// sessions) depend only on this protocol. State accessors mirror the
+/// channel's single-writer fields (framing/layout/zones) — see
+/// docs/ARCHITECTURE.md §1: the channel object *is* the lock, so consumers
+/// must share the one instance per physical device.
+protocol HIDChannelProtocol: AnyObject {
+    var groupKey: String { get }
+    var primaryDescriptor: HIDDeviceDescriptor? { get }
+    var hasCommandEndpoint: Bool { get }
+    var commandPacketSize: Int { get }
+    var detectedFraming: BragiFraming? { get set }
+    func lightingLayout(forChild childId: UInt8) -> BragiLightingLayout?
+    func setLightingLayout(_ layout: BragiLightingLayout, forChild childId: UInt8)
+    func probedZoneCount(forChild childId: UInt8) -> Int?
+    func setProbedZoneCount(_ count: Int, forChild childId: UInt8)
+
+    var onAsyncConnectionChange: ((String) -> Void)? { get set }
+    var onVendorButtonMask: ((String, UInt8, UInt32) -> Void)? { get set }
+    var onAnyNotifyReport: ((String) -> Void)? { get set }
+
+    func attachEndpoint(_ endpoint: HIDInterfaceEndpoint)
+    @discardableResult
+    func detachDevice(_ device: IOHIDDevice) -> Bool
+    func detachAll() -> Bool
+
+    func exchange(packet: [UInt8], expectedCommand: UInt8?, offset: Int, timeout: TimeInterval) -> Result<([UInt8], TimeInterval), BragiError>
+    @discardableResult
+    func sendFireAndForget(packet: [UInt8]) -> IOReturn
+}
+
 /// Serialized Bragi request/response channel for one physical dongle or wired device.
-final class BragiDeviceChannel {
+final class BragiDeviceChannel: HIDChannelProtocol {
     let groupKey: String
     var commandEndpoint: HIDInterfaceEndpoint?
     var notifyEndpoint: HIDInterfaceEndpoint?
@@ -167,6 +201,33 @@ final class BragiDeviceChannel {
 
     var commandPacketSize: Int {
         max(64, commandEndpoint?.descriptor.maxOutputReportSize ?? 64)
+    }
+
+    var hasCommandEndpoint: Bool { commandEndpoint != nil }
+
+    func lightingLayout(forChild childId: UInt8) -> BragiLightingLayout? {
+        lightingLayoutByChild[childId]
+    }
+
+    func setLightingLayout(_ layout: BragiLightingLayout, forChild childId: UInt8) {
+        lightingLayoutByChild[childId] = layout
+    }
+
+    func probedZoneCount(forChild childId: UInt8) -> Int? {
+        probedZoneCountByChild[childId]
+    }
+
+    func setProbedZoneCount(_ count: Int, forChild childId: UInt8) {
+        probedZoneCountByChild[childId] = count
+    }
+
+    @discardableResult
+    func detachAll() -> Bool {
+        commandEndpoint?.close()
+        commandEndpoint = nil
+        notifyEndpoint?.close()
+        notifyEndpoint = nil
+        return true
     }
 
     func attachEndpoint(_ endpoint: HIDInterfaceEndpoint) {

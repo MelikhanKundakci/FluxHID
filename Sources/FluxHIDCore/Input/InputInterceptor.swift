@@ -333,7 +333,37 @@ public final class InputInterceptor: @unchecked Sendable {
         return snapshot
     }
 
-    // MARK: - Event Callback
+    // MARK: - Event Callback (SPI for characterization tests, Phase 3)
+    //
+    // The handlers below stay private in production; tests reach them via
+    // this SPI seam so behaviour can be pinned without starting a real
+    // CGEventTap (which needs Accessibility permission). No behaviour
+    // change: the tap callback calls the same methods.
+
+    @_spi(Testing)
+    public func handleEventForTesting(type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
+        handleEvent(type: type, event: event)
+    }
+
+    @_spi(Testing)
+    public func handleKeyboardEventForTesting(type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
+        handleKeyboardEvent(type: type, event: event)
+    }
+
+    @_spi(Testing)
+    public func handleFlagsChangedForTesting(event: CGEvent) -> Unmanaged<CGEvent>? {
+        handleFlagsChanged(event: event)
+    }
+
+    @_spi(Testing)
+    public func handleScrollEventForTesting(event: CGEvent) -> Unmanaged<CGEvent>? {
+        handleScrollEvent(event: event)
+    }
+
+    @_spi(Testing)
+    public func handleOtherMouseEventForTesting(type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
+        handleOtherMouseEvent(type: type, event: event)
+    }
 
     private static let eventTapCallback: CGEventTapCallBack = { _, type, event, userInfo in
         guard let userInfo else { return Unmanaged.passUnretained(event) }
