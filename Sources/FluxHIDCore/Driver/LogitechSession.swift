@@ -12,6 +12,8 @@ final class LogitechSession {
         let batteryStatusCode: Int?
         let firmware: String?
         let dpi: Int?
+        let dpiMin: Int?
+        let dpiMax: Int?
         let brightnessPercent: Int?
         let pollingRate: Int?
     }
@@ -21,6 +23,7 @@ final class LogitechSession {
     private var featureCache: [UInt32: UInt8] = [:]
     private var nameCache: [UInt8: String] = [:]
     private var dpiCache: [UInt8: Int] = [:]
+    private var dpiListCache: [UInt8: [Int]] = [:]
     private var backlightLevels: [UInt8: Int] = [:]
     private var brightnessCache: [UInt8: Int] = [:]
     private var presentIndexes: Set<UInt8> = []
@@ -125,6 +128,7 @@ final class LogitechSession {
         } else {
             kind = .unknown
         }
+        let dpiValues = kind == .mouse ? deviceDPIValues(index: index) : nil
         return DeviceInfo(
             index: index,
             name: name,
@@ -133,6 +137,8 @@ final class LogitechSession {
             batteryStatusCode: battery?.statusCode,
             firmware: nil,
             dpi: kind == .mouse ? deviceDPI(index: index) : nil,
+            dpiMin: dpiValues?.first,
+            dpiMax: dpiValues?.last,
             brightnessPercent: kind == .keyboard ? deviceBacklight(index: index) : nil,
             pollingRate: kind == .mouse ? deviceReportRate(index: index) : nil
         )
@@ -196,6 +202,18 @@ final class LogitechSession {
             brightnessCache[deviceIndex] = percent
         }
         return ok
+    }
+
+    /// Adjustable DPI list (0x2201, fn 1); cached because it is static.
+    private func deviceDPIValues(index: UInt8) -> [Int]? {
+        if let cached = dpiListCache[index] { return cached }
+        guard let feature = featureIndex(.adjustableDpi, deviceIndex: index),
+              let response = request(deviceIndex: index, featureIndex: feature, functionID: 1, parameters: [0x00, 0x00, 0x00]),
+              let values = HIDPPProtocol.parseDPIList(response) else {
+            return nil
+        }
+        dpiListCache[index] = values
+        return values
     }
 
     /// Adjustable report rate (0x8060, fn 1). Returns hertz.

@@ -356,6 +356,9 @@ public enum L10n {
         "mouseAction.playPause": "Play / Pause",
         "mouseAction.mute": "Mute Audio",
         "mouseAction.sniperDPI": "Sniper DPI (Hold)",
+        "mouseAction.dpiUp": "DPI Up (next stage)",
+        "mouseAction.dpiDown": "DPI Down (previous stage)",
+        "mouseAction.dpiCycle": "Cycle DPI Stages",
 
         // Connection-event kind labels
         "evt.connected": "Connected",
@@ -660,6 +663,9 @@ public enum L10n {
         "mouseAction.playPause": "Wiedergabe / Pause",
         "mouseAction.mute": "Stummschalten",
         "mouseAction.sniperDPI": "Sniper-DPI (Halten)",
+        "mouseAction.dpiUp": "DPI erhöhen (nächste Stufe)",
+        "mouseAction.dpiDown": "DPI verringern (vorherige Stufe)",
+        "mouseAction.dpiCycle": "DPI-Stufen durchschalten",
 
         // Connection-event kind labels
         "evt.connected": "Verbunden",

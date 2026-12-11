@@ -168,6 +168,9 @@ public final class InputInterceptor: @unchecked Sendable {
 
     public var onStatsUpdated: ((StatsSnapshot) -> Void)?
     public var onSniperModeChanged: ((Bool) -> Void)?
+    /// Called on the main queue for actions that need app-level profile
+    /// state (DPI up/down/cycle across the configured stages).
+    public var onDPIStageAction: ((MouseButtonAction) -> Void)?
     public var onMouseButtonObserved: ((Int64) -> Void)?
 
     private static let actionQueue = DispatchQueue(label: "dev.fluxhid.input.actions", qos: .userInteractive)
@@ -456,8 +459,15 @@ public final class InputInterceptor: @unchecked Sendable {
                     self?.onMouseButtonObserved?(buttonNumber)
                 }
             case .performAction(let action):
-                Self.actionQueue.async {
-                    Self.performMouseButtonAction(action)
+                switch action {
+                case .dpiUp, .dpiDown, .dpiCycle:
+                    DispatchQueue.main.async { [weak self] in
+                        self?.onDPIStageAction?(action)
+                    }
+                default:
+                    Self.actionQueue.async {
+                        Self.performMouseButtonAction(action)
+                    }
                 }
             }
         }
@@ -478,7 +488,7 @@ public final class InputInterceptor: @unchecked Sendable {
 
     private static func performMouseButtonAction(_ action: MouseButtonAction) {
         switch action {
-        case .passthrough, .sniperDPI:
+        case .passthrough, .sniperDPI, .dpiUp, .dpiDown, .dpiCycle:
             break
         case .nativeSwipeBack:
             performNativeNavigationSwipe(direction: .back)

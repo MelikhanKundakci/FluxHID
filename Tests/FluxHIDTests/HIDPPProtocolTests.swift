@@ -173,5 +173,43 @@ final class HIDPPProtocolTests: XCTestCase {
         XCTAssertFalse(HIDPPProtocol.supportsReportRate(nil, milliseconds: 2))
     }
 
+    // MARK: - DPI list (0x2201 fn 1)
+
+    func testDPIListLiterals() {
+        let message = HIDPPProtocol.Message(
+            deviceIndex: 1, featureIndex: 0x03, functionID: 1, softwareID: 7,
+            parameters: [0x00, 0x01, 0x90, 0x03, 0x20, 0x00, 0x00]
+        )
+        XCTAssertEqual(HIDPPProtocol.parseDPIList(message), [400, 800])
+    }
+
+    func testDPIListExpandsRangeMarker() {
+        let message = HIDPPProtocol.Message(
+            deviceIndex: 1, featureIndex: 0x03, functionID: 1, softwareID: 7,
+            parameters: [0x00, 0x01, 0x90, 0xE0, 0x32, 0x1F, 0x40, 0x00, 0x00]
+        )
+        let values = HIDPPProtocol.parseDPIList(message)
+        XCTAssertEqual(values?.first, 400)
+        XCTAssertEqual(values?.last, 8000)
+        XCTAssertEqual(values?.count, 153)
+        XCTAssertTrue(values?.contains(450) == true)
+    }
+
+    func testDPIListIgnoresTrailingMarkerWithoutEnd() {
+        let message = HIDPPProtocol.Message(
+            deviceIndex: 1, featureIndex: 0x03, functionID: 1, softwareID: 7,
+            parameters: [0x00, 0x01, 0x90, 0xE0, 0x32, 0x00, 0x00]
+        )
+        XCTAssertEqual(HIDPPProtocol.parseDPIList(message), [400])
+    }
+
+    func testDPIListRejectsEmptyPayload() {
+        let message = HIDPPProtocol.Message(
+            deviceIndex: 1, featureIndex: 0x03, functionID: 1, softwareID: 7,
+            parameters: [0x00, 0x00, 0x00]
+        )
+        XCTAssertNil(HIDPPProtocol.parseDPIList(message))
+    }
+
 }
 

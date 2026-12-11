@@ -189,6 +189,9 @@ public enum MouseButtonAction: String, Codable, Sendable, CaseIterable, Identifi
     case playPause
     case mute
     case sniperDPI
+    case dpiUp
+    case dpiDown
+    case dpiCycle
 
     public var id: String { rawValue }
 

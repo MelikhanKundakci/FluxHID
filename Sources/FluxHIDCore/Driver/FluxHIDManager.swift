@@ -340,9 +340,10 @@ public final class FluxHIDManager: @unchecked Sendable {
         if device.protocolKind == .hidpp {
             // HID++ writes are serialized on the Logitech queue; the device
             // may need a wake-up (adaptive timeout inside the session).
+            let targetDPI = min(device.dpiMax ?? 30000, max(device.dpiMin ?? 100, dpiX))
             logitechQueue.async { [weak self] in
                 guard let self, let session = self.logitechSession(for: device.dongleKey) else { return }
-                let applied = session.setDPI(deviceIndex: device.childId, dpi: dpiX)
+                let applied = session.setDPI(deviceIndex: device.childId, dpi: targetDPI)
                 if applied {
                     self.logEvent(deviceName: device.name, kind: .info, detail: "HID++ DPI \(dpiX)")
                 }
@@ -350,8 +351,10 @@ public final class FluxHIDManager: @unchecked Sendable {
             }
             return
         }
-        let clampedX = UInt16(min(18000, max(200, dpiX)))
-        let clampedY = UInt16(min(18000, max(200, dpiY ?? dpiX)))
+        let minDPI = device.dpiMin ?? 200
+        let maxDPI = device.dpiMax ?? 18000
+        let clampedX = UInt16(min(maxDPI, max(minDPI, dpiX)))
+        let clampedY = UInt16(min(maxDPI, max(minDPI, dpiY ?? dpiX)))
         workQueue.async { [weak self] in
             guard let self, let channel = self.channel(for: device.dongleKey) else { return }
             let framing = channel.detectedFraming ?? .standard
@@ -372,8 +375,10 @@ public final class FluxHIDManager: @unchecked Sendable {
             return
         }
         let clampedStage = UInt16(min(5, max(0, stageIndex)))
-        let x = UInt16(min(18000, max(200, stage.dpiX)))
-        let y = UInt16(min(18000, max(200, stage.linkXY ? stage.dpiX : stage.dpiY)))
+        let minDPI = device.dpiMin ?? 200
+        let maxDPI = device.dpiMax ?? 18000
+        let x = UInt16(min(maxDPI, max(minDPI, stage.dpiX)))
+        let y = UInt16(min(maxDPI, max(minDPI, stage.linkXY ? stage.dpiX : stage.dpiY)))
         let rgb = BragiProtocol.parseHexColor(stage.colorHex)
 
         workQueue.async { [weak self] in
@@ -403,7 +408,7 @@ public final class FluxHIDManager: @unchecked Sendable {
         if device.protocolKind == .hidpp {
             logitechQueue.async { [weak self] in
                 guard let self, let session = self.logitechSession(for: device.dongleKey) else { return }
-                let applied = session.setReportRate(deviceIndex: device.childId, hz: Int(rate.rawValue))
+                let applied = session.setReportRate(deviceIndex: device.childId, hz: rate.hz)
                 self.logEvent(
                     deviceName: device.name,
                     kind: applied ? .info : .timeout,
@@ -1415,10 +1420,12 @@ public final class FluxHIDManager: @unchecked Sendable {
                         isConnected: true,
                         batteryPercent: info.batteryPercent,
                         batteryStatus: Self.batteryStatus(fromHIDPP: info.batteryStatusCode),
-                        pollingRate: info.pollingRate.flatMap { PollingRate(rawValue: UInt16($0)) },
+                        pollingRate: info.pollingRate.flatMap { PollingRate(hz: $0) },
                         brightnessPercent: info.brightnessPercent,
                         dpiX: info.dpi,
                         dpiY: info.dpi,
+                        dpiMin: info.dpiMin,
+                        dpiMax: info.dpiMax,
                         lastSeen: Date()
                     )
                 )

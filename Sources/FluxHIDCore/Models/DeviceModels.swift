@@ -356,6 +356,18 @@ public enum PollingRate: UInt16, Codable, Sendable, CaseIterable, Identifiable {
     public var shortLabel: String {
         "\(hz) Hz"
     }
+
+    /// HID++ represents rates as report intervals; this maps hertz back.
+    public init?(hz: Int) {
+        switch hz {
+        case 125: self = .hz125
+        case 250: self = .hz250
+        case 500: self = .hz500
+        case 1000: self = .hz1000
+        case 2000: self = .hz2000
+        default: return nil
+        }
+    }
 }
 
 /// Bragi operating mode (`0x03`).
@@ -384,6 +396,9 @@ public struct PeripheralState: Identifiable, Equatable, Sendable {
     public var brightnessPercent: Int?
     public var dpiX: Int?
     public var dpiY: Int?
+    /// Device-reported DPI bounds (HID++ 0x2201 list); nil = generic range.
+    public var dpiMin: Int?
+    public var dpiMax: Int?
     public var activeDpiStage: Int?
     public var angleSnapping: Bool?
     public var mode: DeviceMode?
@@ -412,6 +427,8 @@ public struct PeripheralState: Identifiable, Equatable, Sendable {
         brightnessPercent: Int? = nil,
         dpiX: Int? = nil,
         dpiY: Int? = nil,
+        dpiMin: Int? = nil,
+        dpiMax: Int? = nil,
         activeDpiStage: Int? = nil,
         angleSnapping: Bool? = nil,
         mode: DeviceMode? = nil,
@@ -439,6 +456,8 @@ public struct PeripheralState: Identifiable, Equatable, Sendable {
         self.brightnessPercent = brightnessPercent
         self.dpiX = dpiX
         self.dpiY = dpiY
+        self.dpiMin = dpiMin
+        self.dpiMax = dpiMax
         self.activeDpiStage = activeDpiStage
         self.angleSnapping = angleSnapping
         self.mode = mode

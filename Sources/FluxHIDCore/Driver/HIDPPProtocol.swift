@@ -146,6 +146,61 @@ public enum HIDPPProtocol {
         return dpi
     }
 
+    /// Adjustable DPI (0x2201, function 1 `getSensorDpiList`).
+    /// `[sensorEcho, word0Hi, word0Lo, …, 0x0000]` — big-endian words.
+    /// A word whose top three bits are `0b111` is a range marker: the low
+    /// 13 bits are the step between the preceding literal and the next one.
+    public static func parseDPIList(_ message: Message) -> [Int]? {
+        let params = message.parameters
+        guard params.count >= 3 else { return nil }
+        var words: [UInt16] = []
+        var i = 1
+        while i + 1 < params.count {
+            let word = UInt16(params[i]) << 8 | UInt16(params[i + 1])
+            i += 2
+            if word == 0 { break }
+            words.append(word)
+        }
+        guard !words.isEmpty else { return nil }
+
+        var values: [Int] = []
+        var lastLiteral: Int?
+        var index = 0
+        while index < words.count && values.count < 1000 {
+            let word = words[index]
+            if (word & 0xE000) == 0xE000 {
+                let step = Int(word & 0x1FFF)
+                if step > 0, let start = lastLiteral, index + 1 < words.count {
+                    let endWord = words[index + 1]
+                    if (endWord & 0xE000) != 0xE000 {
+                        let end = Int(endWord)
+                        if end >= start {
+                            var value = start
+                            while value <= end && values.count < 1000 {
+                                values.append(value)
+                                value += step
+                            }
+                            if let last = values.last, last != end {
+                                values.append(end)
+                            }
+                            lastLiteral = end
+                            index += 2
+                            continue
+                        }
+                    }
+                }
+                index += 1
+                continue
+            }
+            let value = Int(word)
+            values.append(value)
+            lastLiteral = value
+            index += 1
+        }
+        guard !values.isEmpty else { return nil }
+        return Array(Set(values)).sorted()
+    }
+
     /// Adjustable DPI (0x2201, function 3 `setSensorDpi`): `[sensor, hi, lo]`.
     public static func adjustableDPIParameters(sensorIndex: UInt8 = 0, dpi: Int) -> [UInt8] {
         let clamped = min(30000, max(100, dpi))

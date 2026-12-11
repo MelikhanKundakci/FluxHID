@@ -259,6 +259,10 @@ final class AppViewModel: ObservableObject {
             }
         }
 
+        inputInterceptor.onDPIStageAction = { [weak self] action in
+            self?.applyDPIStageAction(action)
+        }
+
         inputInterceptor.onMouseButtonObserved = { [weak self] buttonNumber in
             DispatchQueue.main.async {
                 guard let self else { return }
@@ -432,6 +436,35 @@ final class AppViewModel: ObservableObject {
             return linked.caseInsensitiveCompare(bundleID) == .orderedSame
         }), matched.id != settings.activeProfileID {
             activateProfile(matched)
+        }
+    }
+
+    /// Steps every DPI-capable mouse through the profile's five stages
+    /// (a CGEventTap cannot tell which physical mouse fired the button).
+    private func applyDPIStageAction(_ action: MouseButtonAction) {
+        let targets = mice.filter { $0.capabilities.supportsDPI }
+        let stages = activeProfile.dpiStages.map(\.dpiX)
+        guard !targets.isEmpty, !stages.isEmpty else { return }
+        let ascending = Array(Set(stages)).sorted()
+
+        for mouse in targets {
+            let current = mouse.dpiX ?? stages[0]
+            let next: Int
+            switch action {
+            case .dpiUp:
+                next = ascending.first { $0 > current } ?? ascending[ascending.count - 1]
+            case .dpiDown:
+                next = ascending.last { $0 < current } ?? ascending[0]
+            case .dpiCycle:
+                if let index = stages.firstIndex(of: current) {
+                    next = stages[(index + 1) % stages.count]
+                } else {
+                    next = stages.first { $0 > current } ?? stages[0]
+                }
+            default:
+                return
+            }
+            hidManager.setDPI(device: mouse, dpiX: next)
         }
     }
 
@@ -724,6 +757,8 @@ final class AppViewModel: ObservableObject {
                 MacroRunner.run(macro)
             } else if binding.action == .sniperDPI {
                 handleSniperMode(active: true)
+            } else if [.dpiUp, .dpiDown, .dpiCycle].contains(binding.action) {
+                applyDPIStageAction(binding.action)
             } else if binding.action != .passthrough {
                 InputInterceptor.triggerAction(binding.action)
             }

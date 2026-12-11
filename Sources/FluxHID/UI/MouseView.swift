@@ -179,15 +179,18 @@ struct MouseView: View {
                         value: Binding(
                             get: { Double(viewModel.activeProfile.dpiStages[idx].dpiX) },
                             set: { val in
+                                let minDPI = Double(mouse.dpiMin ?? 200)
+                                let maxDPI = Double(mouse.dpiMax ?? 18000)
+                                let value = Int(min(maxDPI, max(minDPI, val)))
                                 viewModel.mutateActiveProfile { profile in
-                                    profile.dpiStages[idx].dpiX = Int(val)
+                                    profile.dpiStages[idx].dpiX = value
                                     if profile.dpiStages[idx].linkXY {
-                                        profile.dpiStages[idx].dpiY = Int(val)
+                                        profile.dpiStages[idx].dpiY = value
                                     }
                                 }
                             }
                         ),
-                        in: 200...18000,
+                        in: Double(mouse.dpiMin ?? 200)...Double(mouse.dpiMax ?? 18000),
                         step: 50
                     )
                 }
@@ -200,9 +203,14 @@ struct MouseView: View {
                         Slider(
                             value: Binding(
                                 get: { Double(viewModel.activeProfile.dpiStages[idx].dpiY) },
-                                set: { value in viewModel.mutateActiveProfile { $0.dpiStages[idx].dpiY = Int(value) } }
+                                set: { value in
+                                let minDPI = Double(mouse.dpiMin ?? 200)
+                                let maxDPI = Double(mouse.dpiMax ?? 18000)
+                                let clamped = Int(min(maxDPI, max(minDPI, value)))
+                                viewModel.mutateActiveProfile { $0.dpiStages[idx].dpiY = clamped }
+                            }
                             ),
-                            in: 200...18000,
+                            in: Double(mouse.dpiMin ?? 200)...Double(mouse.dpiMax ?? 18000),
                             step: 50
                         )
                     }
