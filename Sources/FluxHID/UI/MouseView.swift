@@ -330,7 +330,7 @@ struct MouseView: View {
                     Menu {
                         ForEach(5...15, id: \.self) { buttonNumber in
                             Button(viewModel.tr("mouse.dynamicBtn", buttonNumber + 1, buttonNumber)) {
-                                viewModel.addExtraMouseButton(buttonNumber)
+                                viewModel.addExtraMouseButton(buttonNumber, deviceKey: bindingDeviceKey)
                             }
                         }
                     } label: {
@@ -388,17 +388,23 @@ struct MouseView: View {
                 }
             }
 
-            ForEach(viewModel.activeProfile.vendorButtonBindings.keys.sorted(), id: \.self) { vendorKey in
+            ForEach(viewModel.vendorKeys(for: selectedMouse), id: \.self) { vendorKey in
                 HStack(spacing: 8) {
                     buttonBindingRow(
                         title: friendlyVendorButtonTitle(for: vendorKey),
                         binding: Binding(
-                            get: { viewModel.activeProfile.vendorButtonBindings[vendorKey] ?? MouseButtonBinding(action: .passthrough) },
-                            set: { viewModel.setVendorButtonBinding($0, for: vendorKey) }
+                            get: { viewModel.vendorBinding(for: vendorKey, device: selectedMouse) },
+                            set: { value in
+                                if let key = bindingDeviceKey {
+                                    viewModel.setVendorButtonBinding(value, for: vendorKey, deviceKey: key)
+                                } else {
+                                    viewModel.setVendorButtonBinding(value, for: vendorKey)
+                                }
+                            }
                         )
                     )
                     Button(role: .destructive) {
-                        viewModel.removeVendorButtonBinding(for: vendorKey)
+                        viewModel.removeVendorButtonBinding(for: vendorKey, deviceKey: bindingDeviceKey)
                     } label: {
                         Image(systemName: "trash")
                     }

@@ -197,4 +197,36 @@ final class SettingsAndLocalizationTests: XCTestCase {
         XCTAssertFalse(profile.configuredExtraButtonNumbers(forKey: "device-a").contains(7))
     }
 
+    func testPerDeviceExtraButtonsDoNotLeakToOtherDevices() {
+        var profile = DeviceProfile(name: "Multi")
+        profile.addExtraMouseButton(7, deviceKey: "device-a")
+
+        XCTAssertTrue(profile.configuredExtraButtonNumbers(forKey: "device-a").contains(7))
+        XCTAssertFalse(profile.configuredExtraButtonNumbers(forKey: "device-b").contains(7))
+        XCTAssertFalse(profile.configuredExtraButtonNumbers.contains(7), "The shared profile must stay untouched")
+    }
+
+    func testPerDeviceVendorBindings() {
+        var profile = DeviceProfile(name: "Multi")
+        let key = "BRAGI:2B32:1"
+        profile.setVendorBinding(MouseButtonBinding(action: .missionControl), for: key, deviceKey: "device-a")
+
+        XCTAssertEqual(profile.vendorBinding(for: key, deviceKey: "device-a").action, .missionControl)
+        XCTAssertEqual(profile.vendorBinding(for: key, deviceKey: "device-b").action, .passthrough)
+
+        profile.removeVendorBinding(for: key, deviceKey: "device-a")
+        XCTAssertEqual(profile.vendorBinding(for: key, deviceKey: "device-a").action, .passthrough)
+    }
+
+    func testPerDeviceExtrasAndVendorSurviveCodableRoundTrip() throws {
+        var profile = DeviceProfile(name: "Multi")
+        profile.addExtraMouseButton(9, deviceKey: "device-a")
+        profile.setVendorBinding(MouseButtonBinding(action: .copy), for: "BRAGI:2B32:2", deviceKey: "device-a")
+
+        let data = try JSONEncoder().encode(profile)
+        let decoded = try JSONDecoder().decode(DeviceProfile.self, from: data)
+        XCTAssertEqual(decoded.deviceExtraButtons, profile.deviceExtraButtons)
+        XCTAssertEqual(decoded.deviceVendorButtonBindings, profile.deviceVendorButtonBindings)
+    }
+
 }

@@ -301,7 +301,7 @@ final class AppViewModel: ObservableObject {
                 if self.isCapturingMouseButton {
                     let btn = Int(buttonNumber)
                     if btn >= 5 {
-                        self.addExtraMouseButton(btn)
+                        self.addExtraMouseButton(btn, deviceKey: MouseButtonPressTracker.shared.recentDeviceKey())
                     }
                     self.stopMouseButtonCapture()
                 }
@@ -785,6 +785,14 @@ final class AppViewModel: ObservableObject {
         }
     }
 
+    func addExtraMouseButton(_ buttonNumber: Int, deviceKey: String?) {
+        guard let deviceKey else {
+            addExtraMouseButton(buttonNumber)
+            return
+        }
+        mutateActiveProfile { $0.addExtraMouseButton(buttonNumber, deviceKey: deviceKey) }
+    }
+
     func setMouseButtonBinding(_ binding: MouseButtonBinding, for buttonNumber: Int) {
         mutateActiveProfile { $0.setBinding(binding, forMouseButton: buttonNumber) }
     }
@@ -809,8 +817,32 @@ final class AppViewModel: ObservableObject {
         mutateActiveProfile { $0.vendorButtonBindings[key] = binding }
     }
 
+    func setVendorButtonBinding(_ binding: MouseButtonBinding, for key: String, deviceKey: String) {
+        mutateActiveProfile { $0.setVendorBinding(binding, for: key, deviceKey: deviceKey) }
+    }
+
     func removeVendorButtonBinding(for key: String) {
         mutateActiveProfile { $0.vendorButtonBindings.removeValue(forKey: key) }
+    }
+
+    func removeVendorButtonBinding(for key: String, deviceKey: String?) {
+        mutateActiveProfile { $0.removeVendorBinding(for: key, deviceKey: deviceKey) }
+    }
+
+    /// Vendor keys relevant to the selected device (keys embed the device PID).
+    func vendorKeys(for device: PeripheralState?) -> [String] {
+        let deviceKey = device?.dongleKey
+        var keys = Set(activeProfile.vendorButtonBindings.keys)
+        if let deviceKey, let overrides = activeProfile.deviceVendorButtonBindings[deviceKey] {
+            keys.formUnion(overrides.keys)
+        }
+        guard let device else { return keys.sorted() }
+        let pid = String(format: "%04X", device.pid)
+        return keys.filter { $0.contains(pid) }.sorted()
+    }
+
+    func vendorBinding(for key: String, device: PeripheralState?) -> MouseButtonBinding {
+        activeProfile.vendorBinding(for: key, deviceKey: device?.dongleKey)
     }
 
     private func handleVendorButtonEvent(_ event: VendorButtonEvent) {
@@ -818,15 +850,19 @@ final class AppViewModel: ObservableObject {
             lastObservedVendorButton = event
             if isCapturingMouseButton {
                 mutateActiveProfile { profile in
-                    if profile.vendorButtonBindings[event.buttonKey] == nil {
-                        profile.vendorButtonBindings[event.buttonKey] = MouseButtonBinding(action: .passthrough)
+                    if profile.deviceVendorButtonBindings[event.groupKey]?[event.buttonKey] == nil {
+                        profile.setVendorBinding(
+                            MouseButtonBinding(action: .passthrough),
+                            for: event.buttonKey,
+                            deviceKey: event.groupKey
+                        )
                     }
                 }
                 stopMouseButtonCapture()
                 return
             }
 
-            let binding = activeProfile.vendorButtonBindings[event.buttonKey] ?? MouseButtonBinding(action: .passthrough)
+            let binding = activeProfile.vendorBinding(for: event.buttonKey, deviceKey: event.groupKey)
             if let macroID = binding.macroID, let macro = settings.macros.first(where: { $0.id == macroID }) {
                 MacroRunner.run(macro)
             } else if binding.action == .sniperDPI {
@@ -838,7 +874,7 @@ final class AppViewModel: ObservableObject {
             } else if binding.action != .passthrough {
                 InputInterceptor.triggerAction(binding.action)
             }
-        } else if activeProfile.vendorButtonBindings[event.buttonKey]?.action == .sniperDPI {
+        } else if activeProfile.vendorBinding(for: event.buttonKey, deviceKey: event.groupKey).action == .sniperDPI {
             handleSniperMode(active: false)
         }
     }
@@ -910,6 +946,8 @@ final class AppViewModel: ObservableObject {
             extraMouseButtons: profile.extraMouseButtons,
             vendorButtonBindings: profile.vendorButtonBindings,
             deviceMouseBindings: profile.deviceMouseBindings,
+            deviceExtraButtons: profile.deviceExtraButtons,
+            deviceVendorButtonBindings: profile.deviceVendorButtonBindings,
             antiChatterEnabled: profile.antiChatterEnabled,
             debounceThresholdMs: profile.debounceThresholdMs,
             perKeyDebounceMs: profile.perKeyDebounceMs,
@@ -980,6 +1018,8 @@ final class AppViewModel: ObservableObject {
                 extraMouseButtons: imported.extraMouseButtons,
                 vendorButtonBindings: imported.vendorButtonBindings,
                 deviceMouseBindings: imported.deviceMouseBindings,
+                deviceExtraButtons: imported.deviceExtraButtons,
+                deviceVendorButtonBindings: imported.deviceVendorButtonBindings,
                 antiChatterEnabled: imported.antiChatterEnabled,
                 debounceThresholdMs: imported.debounceThresholdMs,
                 perKeyDebounceMs: imported.perKeyDebounceMs,

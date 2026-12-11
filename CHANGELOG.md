@@ -9,6 +9,8 @@
   events are attributed through the device's HID input stream, so the
   override applies to the mouse that actually sent the click; the shared
   profile binding remains the fallback.
+- Vendor buttons (Corsair extras) and dynamically added buttons are also
+  stored per device now; they no longer appear on the other mouse.
 - DPI stages are stored per device (keyed by serial/child index) with the
   profile stages as fallback; stage highlighting follows the live DPI.
 - Lighting hides the RGB controls when no RGB-capable device is active and

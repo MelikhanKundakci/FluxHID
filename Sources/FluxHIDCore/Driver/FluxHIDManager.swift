@@ -118,13 +118,16 @@ public struct VendorButtonEvent: Sendable, Equatable {
     public let deviceName: String
     public let bitIndex: Int
     public let isPressed: Bool
+    /// Receiver/device group key so bindings can be scoped per device.
+    public let groupKey: String
 
-    public init(buttonKey: String, displayName: String, deviceName: String, bitIndex: Int, isPressed: Bool) {
+    public init(buttonKey: String, displayName: String, deviceName: String, bitIndex: Int, isPressed: Bool, groupKey: String = "") {
         self.buttonKey = buttonKey
         self.displayName = displayName
         self.deviceName = deviceName
         self.bitIndex = bitIndex
         self.isPressed = isPressed
+        self.groupKey = groupKey
     }
 }
 
@@ -1867,7 +1870,8 @@ public final class FluxHIDManager: @unchecked Sendable {
                 displayName: label,
                 deviceName: deviceName,
                 bitIndex: bit,
-                isPressed: isPressed
+                isPressed: isPressed,
+                groupKey: groupKey
             )
             onVendorButtonEvent?(event)
         }
