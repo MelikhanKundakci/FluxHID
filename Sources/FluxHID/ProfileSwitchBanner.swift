@@ -8,7 +8,7 @@ enum ProfileSwitchBanner {
     private static var label: NSTextField?
     private static var hideWorkItem: DispatchWorkItem?
 
-    static func show(text: String) {
+    static func show(text: String, duration: TimeInterval = 1.6) {
         hideWorkItem?.cancel()
         guard let screen = NSScreen.main else { return }
         let size = NSSize(width: 360, height: 46)
@@ -70,6 +70,6 @@ enum ProfileSwitchBanner {
             })
         }
         hideWorkItem = item
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.6, execute: item)
+        DispatchQueue.main.asyncAfter(deadline: .now() + duration, execute: item)
     }
 }

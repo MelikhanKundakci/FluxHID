@@ -425,6 +425,11 @@ struct KeyboardView: View {
 
     private var macroStudioTab: some View {
         FluxCard(title: viewModel.tr("kb.macroSection"), symbol: "command.square.fill") {
+            Text(viewModel.tr("kb.macroRunHint"))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
             HStack(spacing: 8) {
                 TextField(viewModel.tr("kb.macroName"), text: $newMacroName)
                     .textFieldStyle(.roundedBorder)

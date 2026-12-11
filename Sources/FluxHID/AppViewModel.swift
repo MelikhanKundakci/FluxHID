@@ -956,7 +956,10 @@ final class AppViewModel: ObservableObject {
     }
 
     func testRunMacro(_ macro: MacroDefinition) {
-        MacroRunner.run(macro)
+        ProfileSwitchBanner.show(text: tr("macro.testCountdown"), duration: 2.2)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
+            MacroRunner.run(macro)
+        }
     }
 
     func deleteMacro(id: UUID) {

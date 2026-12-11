@@ -286,6 +286,8 @@ public enum L10n {
         "kb.addTextStep": "+ Text Step",
         "kb.addKeyStep": "+ Keystroke",
         "kb.addDelayStep": "+ Delay",
+        "macro.testCountdown": "Switch to the target app — running macro in 2 s…",
+        "kb.macroRunHint": "Run a macro by assigning it to a mouse button under Mouse → Mouse Button Assignments, or use Test Run. Test Run waits 2 seconds so you can switch to the target app.",
         "kb.testMacro": "Test Run",
         "kb.delete": "Delete",
 
@@ -659,6 +661,8 @@ public enum L10n {
         "kb.addTextStep": "+ Text-Schritt",
         "kb.addKeyStep": "+ Tastendruck",
         "kb.addDelayStep": "+ Pause",
+        "macro.testCountdown": "In die Ziel-App wechseln — Makro läuft in 2 s…",
+        "kb.macroRunHint": "Führe ein Makro aus, indem du es unter Maus → Maustasten-Belegung einer Maustaste zuweist, oder nutze Testlauf. Testlauf wartet 2 Sekunden, damit du in die Ziel-App wechseln kannst.",
         "kb.testMacro": "Testlauf",
         "kb.delete": "Löschen",
 
