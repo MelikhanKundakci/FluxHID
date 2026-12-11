@@ -17,6 +17,12 @@
   explains that many devices offer no RGB over Bluetooth (Corsair gate).
 
 ### Input: phantom-click guard and macOS action catalog
+- Start the event tap before opening any HID interface and keep it alive
+  (guarded) until the hardware-mode restore finishes on quit. Phantom
+  button reports from mode switches no longer reach the frontmost app.
+- Clamp phantom bursts: more than two presses of the same mouse button
+  within 1.2 s block that button for 2 s (standard and vendor buttons).
+
 - Ignore side/middle mouse button events for 2 s after the tap starts and
   1.5 s after a device is re-added. Phantom reports from re-enumerating
   devices no longer navigate the frontmost app; swallowed events are

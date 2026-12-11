@@ -180,6 +180,14 @@ public final class InputInterceptor: @unchecked Sendable {
     /// Startup/reconnect grace window: phantom side-button reports from a
     /// device that is re-enumerating must not navigate the frontmost app.
     private var mouseButtonGuardUntil: CFAbsoluteTime = 0
+    /// Phantom reports arrive in bursts (same button, many events within a
+    /// second). Allow normal clicking but clamp bursts.
+    private struct MouseBurstState {
+        var lastDown: CFAbsoluteTime = 0
+        var countInWindow: Int = 0
+        var blockedUntil: CFAbsoluteTime = 0
+    }
+    private var mouseBurstStates: [Int64: MouseBurstState] = [:]
 
     private var lock = os_unfair_lock_s()
     private var profile: DeviceProfile
@@ -281,7 +289,7 @@ public final class InputInterceptor: @unchecked Sendable {
         eventTap = tap
         runLoopSource = source
         isStarted = true
-        mouseButtonGuardUntil = CFAbsoluteTimeGetCurrent() + 2.0
+        mouseButtonGuardUntil = CFAbsoluteTimeGetCurrent() + 3.0
         os_unfair_lock_unlock(&lock)
 
         notifyStatsChanged()
@@ -305,6 +313,13 @@ public final class InputInterceptor: @unchecked Sendable {
             CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes)
         }
         notifyStatsChanged()
+    }
+
+    public var isMouseButtonGuardActive: Bool {
+        os_unfair_lock_lock(&lock)
+        let active = CFAbsoluteTimeGetCurrent() < mouseButtonGuardUntil
+        os_unfair_lock_unlock(&lock)
+        return active
     }
 
     /// Extends the startup/reconnect guard (e.g. when a device is re-added).
@@ -433,11 +448,39 @@ public final class InputInterceptor: @unchecked Sendable {
                 }
                 return nil
             }
+            if type == .otherMouseDown {
+                let now = CFAbsoluteTimeGetCurrent()
+                var state = mouseBurstStates[mouseButton] ?? MouseBurstState()
+                if now < state.blockedUntil {
+                    mouseBurstStates[mouseButton] = state
+                    if NavDebugLog.isEnabled {
+                        NavDebugLog.log("burst suppressed button=\(mouseButton)")
+                    }
+                    return nil
+                }
+                if now - state.lastDown < 1.2 {
+                    state.countInWindow += 1
+                } else {
+                    state.countInWindow = 1
+                }
+                state.lastDown = now
+                if state.countInWindow > 2 {
+                    state.blockedUntil = now + 2.0
+                    state.countInWindow = 0
+                    mouseBurstStates[mouseButton] = state
+                    if NavDebugLog.isEnabled {
+                        NavDebugLog.log("burst blocked button=\(mouseButton)")
+                    }
+                    return nil
+                }
+                mouseBurstStates[mouseButton] = state
+            }
         }
         if NavDebugLog.isEnabled,
            type == .otherMouseDown || type == .otherMouseUp || type == .leftMouseDown || type == .rightMouseDown {
             let device = MouseButtonPressTracker.shared.recentDeviceKey() ?? "nil"
-            NavDebugLog.log("tap event type=\(type.rawValue) button=\(mouseButton) device=\(device)")
+            let clickState = event.getIntegerValueField(.mouseEventClickState)
+            NavDebugLog.log("tap event type=\(type.rawValue) button=\(mouseButton) device=\(device) clicks=\(clickState)")
         }
         let (effects, decision) = InputDecisionEngine.decide(type: type, event: event, snapshot: snapshot, chatter: chatterFilter)
         dispatchSideEffects(effects)

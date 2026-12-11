@@ -687,18 +687,43 @@ public final class FluxHIDManager: @unchecked Sendable {
     /// sequence; cancellation of the RGB timer is queue-confined too.
     public func restoreHardwareModeAllSync() {
         workQueue.async { [weak self] in
-            guard let self else { return }
-            self.rgbTimer?.cancel()
-            self.rgbTimer = nil
-            self.channelsLock.lock()
-            self.softwareModeDeviceIDs.removeAll()
-            let snapshot = self.currentDevices
-            self.channelsLock.unlock()
+            self?.restoreHardwareModeOnQueue()
+        }
+    }
 
-            for device in snapshot where device.kind != .dongle && device.protocolKind == .bragi {
-                guard let channel = self.channel(for: device.dongleKey) else { continue }
-                self.session(for: channel).restoreHardwareMode(device: device)
+    /// Waits until the hardware-mode restore finished. Used during app
+    /// termination so the event tap can stay active and swallow phantom
+    /// button reports emitted by the mode switch.
+    public func restoreHardwareModeAndWait(timeout: TimeInterval = 1.5) {
+        let semaphore = DispatchSemaphore(value: 0)
+        workQueue.async { [weak self] in
+            self?.restoreHardwareModeOnQueue()
+            semaphore.signal()
+        }
+        if Thread.isMainThread {
+            // Pump the main run loop so the active CGEventTap can still
+            // swallow phantom button reports while we wait.
+            let deadline = Date().addingTimeInterval(timeout)
+            while Date() < deadline {
+                if semaphore.wait(timeout: .now()) == .success { return }
+                RunLoop.current.run(until: Date().addingTimeInterval(0.02))
             }
+        } else {
+            _ = semaphore.wait(timeout: .now() + timeout)
+        }
+    }
+
+    private func restoreHardwareModeOnQueue() {
+        rgbTimer?.cancel()
+        rgbTimer = nil
+        channelsLock.lock()
+        softwareModeDeviceIDs.removeAll()
+        let snapshot = currentDevices
+        channelsLock.unlock()
+
+        for device in snapshot where device.kind != .dongle && device.protocolKind == .bragi {
+            guard let channel = channel(for: device.dongleKey) else { continue }
+            session(for: channel).restoreHardwareMode(device: device)
         }
     }
 

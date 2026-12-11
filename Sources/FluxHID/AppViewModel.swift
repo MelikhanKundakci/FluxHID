@@ -252,7 +252,7 @@ final class AppViewModel: ObservableObject {
                 self.deviceStore.apply(devices: updated)
                 let ids = Set(updated.map(\.id))
                 if !self.knownDeviceIDs.isEmpty && !ids.subtracting(self.knownDeviceIDs).isEmpty {
-                    self.inputInterceptor.suppressMouseButtons(for: 1.5)
+                    self.inputInterceptor.suppressMouseButtons(for: 2.5)
                 }
                 self.knownDeviceIDs = ids
                 self.flushPendingHardwareIfNeeded()
@@ -316,11 +316,12 @@ final class AppViewModel: ObservableObject {
     }
 
     private func startServices() {
-        hidManager.start(pollIntervalSeconds: settings.pollIntervalSeconds)
-        // Seed the interceptor snapshot explicitly (navigation must work
-        // from the first second, not after the first settings change).
+        // Seed and start the tap before any HID interface is opened: mode
+        // switches and interface opens can make devices emit phantom button
+        // reports, which must be swallowed by the startup guard.
         inputInterceptor.pushSnapshot(settings.activeProfile, macros: settings.macros)
         _ = inputInterceptor.start()
+        hidManager.start(pollIntervalSeconds: settings.pollIntervalSeconds)
         // Fast initial retries when Accessibility is granted shortly after
         // launch (macOS sometimes delivers the grant with delay); the slow
         // 12s monitor below remains as the safety net, not the primary path.
@@ -392,7 +393,15 @@ final class AppViewModel: ObservableObject {
             NotificationCenter.default.removeObserver(obs)
             activationObserver = nil
         }
-        hidManager.restoreHardwareModeAllSync()
+        // Keep the tap alive while the device leaves software mode: the
+        // firmware can emit phantom button reports on that transition.
+        inputInterceptor.suppressMouseButtons(for: 3.0)
+        hidManager.restoreHardwareModeAndWait()
+        // Firmware may emit the phantom reports a little after the mode
+        // write; keep the guarded tap alive for a short grace period.
+        if Thread.isMainThread {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.8))
+        }
         inputInterceptor.stop()
         hidManager.stop()
     }
@@ -846,6 +855,29 @@ final class AppViewModel: ObservableObject {
     }
 
     private func handleVendorButtonEvent(_ event: VendorButtonEvent) {
+        if inputInterceptor.isMouseButtonGuardActive {
+            return
+        }
+        if event.isPressed && !isCapturingMouseButton {
+            let now = Date()
+            var state = vendorBurstStates[event.buttonKey] ?? (Date.distantPast, 0, .distantPast)
+            if now < state.blockedUntil {
+                return
+            }
+            if now.timeIntervalSince(state.last) < 1.2 {
+                state.count += 1
+            } else {
+                state.count = 1
+            }
+            state.last = now
+            if state.count > 2 {
+                state.blockedUntil = now.addingTimeInterval(2.0)
+                state.count = 0
+                vendorBurstStates[event.buttonKey] = state
+                return
+            }
+            vendorBurstStates[event.buttonKey] = state
+        }
         if event.isPressed {
             lastObservedVendorButton = event
             if isCapturingMouseButton {
@@ -1066,6 +1098,7 @@ final class AppViewModel: ObservableObject {
     /// with no mouse connected was silently dropped).
     private var pendingHardwareProfile: DeviceProfile?
     private var knownDeviceIDs: Set<String> = []
+    private var vendorBurstStates: [String: (last: Date, count: Int, blockedUntil: Date)] = [:]
 
     /// Explicit commit-diff routing (Phase 4c-2). Replaces the old
     /// didSet firehose (full snapshot push on *any* change):
@@ -1152,6 +1185,9 @@ final class AppViewModel: ObservableObject {
     /// mouse appears — bugfix 4c-2 #1). Includes angle snapping
     /// (bugfix 4c-2 #2: previously skipped on profile switch).
     private func pushDesiredHardware(_ profile: DeviceProfile, force: Bool = false) {
+        // Mode switches (hardware → software) can make the device emit
+        // phantom button reports; swallow them while applying.
+        inputInterceptor.suppressMouseButtons(for: 1.5)
         pendingHardwareProfile = profile
         guard let mouse = primaryMouse else { return }
         if let firstStage = profile.dpiStages(forKey: mouse.profileKey).first {

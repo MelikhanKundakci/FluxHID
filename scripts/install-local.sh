@@ -36,6 +36,12 @@ APP_DST="/Applications/FluxHID.app"
 
 echo "▶ Stopping running FluxHID…"
 osascript -e 'tell application "FluxHID" to quit' >/dev/null 2>&1 || true
+# Give the app time to restore hardware mode while its event tap is still
+# active (mode switches can emit phantom button reports).
+for _ in $(seq 1 40); do
+    pgrep -x FluxHID >/dev/null 2>&1 || break
+    sleep 0.1
+done
 pkill -x FluxHID >/dev/null 2>&1 || true
 # Wait until the old instance is really gone; otherwise `open` just
 # activates the dying process and the new build never starts (menu bar
