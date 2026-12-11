@@ -521,8 +521,15 @@ public final class InputInterceptor: @unchecked Sendable {
         }
         down.setIntegerValueField(.eventSourceUserData, value: Self.syntheticEventTag)
         up.setIntegerValueField(.eventSourceUserData, value: Self.syntheticEventTag)
-        down.flags = flags
-        up.flags = flags
+        // Arrow-key based system shortcuts (Mission Control, App Exposé,
+        // Spaces) are registered with the Fn flag; without it the synthetic
+        // event matches nothing or the wrong command.
+        var effectiveFlags = flags
+        if [123, 124, 125, 126].contains(Int(keyCode)) {
+            effectiveFlags.insert(.maskSecondaryFn)
+        }
+        down.flags = effectiveFlags
+        up.flags = effectiveFlags
         down.post(tap: .cghidEventTap)
         up.post(tap: .cghidEventTap)
     }

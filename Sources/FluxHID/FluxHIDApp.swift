@@ -98,7 +98,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let height = min(max(size.height, 200), 720)
             let panel = MenuBarPanel(
                 contentRect: NSRect(x: 0, y: 0, width: width, height: height),
-                styleMask: [.borderless, .nonactivatingPanel],
+                styleMask: [.borderless],
                 backing: .buffered,
                 defer: false
             )
@@ -108,7 +108,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             panel.isOpaque = false
             panel.hasShadow = true
             panel.contentView = hosting
-            panel.hidesOnDeactivate = true
+            panel.hidesOnDeactivate = false
             self.panel = panel
         }
         guard let panel else { return }

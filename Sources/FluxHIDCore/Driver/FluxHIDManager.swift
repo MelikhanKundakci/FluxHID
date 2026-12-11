@@ -1580,12 +1580,17 @@ public final class FluxHIDManager: @unchecked Sendable {
     private func handleVendorButtonMask(groupKey: String, childId: UInt8, bitmask: UInt32) {
         let maskKey = "\(groupKey):\(childId)"
         channelsLock.lock()
-        let previousMask = lastVendorButtonMasks[maskKey] ?? 0
+        let previousMask = lastVendorButtonMasks[maskKey]
         lastVendorButtonMasks[maskKey] = bitmask
         let devicesSnapshot = currentDevices
         let channelDesc = channels[groupKey]?.primaryDescriptor
         channelsLock.unlock()
 
+        // The first report after (re)connect only establishes a baseline:
+        // devices commonly report a nonzero idle mask, which previously
+        // fired every set bit as a "pressed" event (spurious Back actions
+        // on every app restart).
+        guard let previousMask else { return }
         let changedBits = bitmask ^ previousMask
         guard changedBits != 0 else { return }
 
