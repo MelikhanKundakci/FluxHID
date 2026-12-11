@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# Build FluxHID locally and install it into /Applications, replacing any
+# running copy. Signed with the local "Apple Development" identity when
+# available, so macOS Accessibility (TCC) grants survive rebuilds.
+#
+# Usage:
+#   ./scripts/install-local.sh            # build + install + launch
+#   ./scripts/install-local.sh --test     # run unit tests first
+#   ./scripts/install-local.sh --no-open  # build + install only
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT_DIR"
+
+RUN_TESTS=0
+OPEN_APP=1
+for arg in "$@"; do
+    case "$arg" in
+        --test) RUN_TESTS=1 ;;
+        --no-open) OPEN_APP=0 ;;
+        *) echo "Unknown argument: $arg" >&2; exit 2 ;;
+    esac
+done
+
+if [[ "$RUN_TESTS" == "1" ]]; then
+    echo "▶ Running unit tests…"
+    swift test
+fi
+
+echo "▶ Building FluxHID (release, native architecture)…"
+./scripts/build-app.sh --native-only
+
+APP_SRC="$ROOT_DIR/dist/FluxHID.app"
+APP_DST="/Applications/FluxHID.app"
+[[ -d "$APP_SRC" ]] || { echo "Error: $APP_SRC missing" >&2; exit 1; }
+
+echo "▶ Stopping running FluxHID…"
+osascript -e 'tell application "FluxHID" to quit' >/dev/null 2>&1 || true
+pkill -x FluxHID >/dev/null 2>&1 || true
+sleep 1
+
+echo "▶ Installing to $APP_DST…"
+rm -rf "$APP_DST"
+cp -R "$APP_SRC" "$APP_DST"
+
+echo "▶ Signature:"
+codesign -dv "$APP_DST" 2>&1 | grep -E "Identifier|Authority|Signature" || true
+
+if [[ "$OPEN_APP" == "1" ]]; then
+    echo "▶ Launching…"
+    open "$APP_DST"
+fi
+
+echo "Done. Local build installed (signed identity keeps Accessibility grants)."

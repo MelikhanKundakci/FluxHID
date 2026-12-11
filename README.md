@@ -117,6 +117,20 @@ Development identity:
 From the next release on, macOS keeps the Accessibility permission because
 the app identity stays stable.
 
+### Local Development Loop (fast iteration, stable signing)
+
+Build, install and relaunch into `/Applications` in one step:
+
+```bash
+./scripts/install-local.sh          # build + install + launch
+./scripts/install-local.sh --test   # run unit tests first
+```
+
+Local builds are signed with your **Apple Development** identity (auto-
+detected), so macOS Accessibility grants survive rebuilds — no need to
+remove/re-add FluxHID after every local update. Pushes and GitHub releases
+stay reserved for tested milestones.
+
 ### Run CLI Probe & Unit Tests
 ```bash
 swift run fluxhid-probe
