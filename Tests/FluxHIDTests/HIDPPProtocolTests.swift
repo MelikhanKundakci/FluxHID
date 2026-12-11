@@ -79,4 +79,29 @@ final class HIDPPProtocolTests: XCTestCase {
         XCTAssertNotNil(registry.driver(forVendorID: 0x046D, productID: 0xB034, usagePage: 0xFF00))
         XCTAssertNil(registry.driver(forVendorID: 0x1B1C, productID: 0x2B32, usagePage: 0xFF43))
     }
+    // MARK: - Adjustable DPI (0x2201)
+
+    func testAdjustableDPIParseBigEndian() {
+        let message = HIDPPProtocol.Message(
+            deviceIndex: 1, featureIndex: 0x03, functionID: 2, softwareID: 4,
+            parameters: [0x00, 0x0B, 0xB8, 0x00] // 3000
+        )
+        XCTAssertEqual(HIDPPProtocol.parseAdjustableDPI(message), 3000)
+    }
+
+    func testAdjustableDPIParametersBigEndianAndClamped() {
+        XCTAssertEqual(HIDPPProtocol.adjustableDPIParameters(dpi: 1500), [0x00, 0x05, 0xDC])
+        XCTAssertEqual(HIDPPProtocol.adjustableDPIParameters(dpi: 50), [0x00, 0x00, 0x64])
+        XCTAssertEqual(HIDPPProtocol.adjustableDPIParameters(dpi: 99_999), [0x00, 0x75, 0x30])
+    }
+
+    func testAdjustableDPIParserejectsOutOfRange() {
+        let message = HIDPPProtocol.Message(
+            deviceIndex: 1, featureIndex: 0x03, functionID: 2, softwareID: 4,
+            parameters: [0x00, 0x00, 0x00]
+        )
+        XCTAssertNil(HIDPPProtocol.parseAdjustableDPI(message))
+    }
+
 }
+

@@ -337,6 +337,19 @@ public final class FluxHIDManager: @unchecked Sendable {
 
     public func setDPI(device: PeripheralState, dpiX: Int, dpiY: Int? = nil) {
         guard device.capabilities.supportsDPI else { return }
+        if device.protocolKind == .hidpp {
+            // HID++ writes are serialized on the Logitech queue; the device
+            // may need a wake-up (adaptive timeout inside the session).
+            logitechQueue.async { [weak self] in
+                guard let self, let session = self.logitechSession(for: device.dongleKey) else { return }
+                let applied = session.setDPI(deviceIndex: device.childId, dpi: dpiX)
+                if applied {
+                    self.logEvent(deviceName: device.name, kind: .info, detail: "HID++ DPI \(dpiX)")
+                }
+                self.probeLogitechSessions()
+            }
+            return
+        }
         let clampedX = UInt16(min(18000, max(200, dpiX)))
         let clampedY = UInt16(min(18000, max(200, dpiY ?? dpiX)))
         workQueue.async { [weak self] in
@@ -1339,6 +1352,7 @@ public final class FluxHIDManager: @unchecked Sendable {
                         protocolKind: .hidpp,
                         capabilities: DeviceCapabilities(
                             supportsBattery: info.batteryPercent != nil,
+                            supportsDPI: info.kind == .mouse,
                             ledZoneCount: 0
                         ),
                         childId: info.index,
@@ -1347,6 +1361,8 @@ public final class FluxHIDManager: @unchecked Sendable {
                         isConnected: true,
                         batteryPercent: info.batteryPercent,
                         batteryStatus: Self.batteryStatus(fromHIDPP: info.batteryStatusCode),
+                        dpiX: info.dpi,
+                        dpiY: info.dpi,
                         lastSeen: Date()
                     )
                 )

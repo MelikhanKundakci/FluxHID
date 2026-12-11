@@ -11,12 +11,14 @@ final class LogitechSession {
         let batteryPercent: Int?
         let batteryStatusCode: Int?
         let firmware: String?
+        let dpi: Int?
     }
 
     private let channel: HIDPPChannel
     let descriptor: HIDDeviceDescriptor
     private var featureCache: [UInt32: UInt8] = [:]
     private var nameCache: [UInt8: String] = [:]
+    private var dpiCache: [UInt8: Int] = [:]
     private var presentIndexes: Set<UInt8> = []
     private var missCounts: [UInt8: Int] = [:]
     private var probeCount = 0
@@ -125,8 +127,36 @@ final class LogitechSession {
             kind: kind,
             batteryPercent: battery?.percent,
             batteryStatusCode: battery?.statusCode,
-            firmware: nil
+            firmware: nil,
+            dpi: kind == .mouse ? deviceDPI(index: index) : nil
         )
+    }
+
+    /// Adjustable DPI (0x2201). Reads sensor 0; cached until the device
+    /// reports a new value on the next probe.
+    private func deviceDPI(index: UInt8) -> Int? {
+        guard let feature = featureIndex(.adjustableDpi, deviceIndex: index),
+              let response = request(deviceIndex: index, featureIndex: feature, functionID: 2, parameters: [0x00, 0x00, 0x00]),
+              let dpi = HIDPPProtocol.parseAdjustableDPI(response) else {
+            return dpiCache[index]
+        }
+        dpiCache[index] = dpi
+        return dpi
+    }
+
+    /// Writes sensor 0 DPI. Returns true when the device acknowledged.
+    func setDPI(deviceIndex: UInt8, dpi: Int) -> Bool {
+        guard let feature = featureIndex(.adjustableDpi, deviceIndex: deviceIndex) else { return false }
+        let ok = request(
+            deviceIndex: deviceIndex,
+            featureIndex: feature,
+            functionID: 3,
+            parameters: HIDPPProtocol.adjustableDPIParameters(dpi: dpi)
+        ) != nil
+        if ok {
+            dpiCache[deviceIndex] = min(30000, max(100, dpi))
+        }
+        return ok
     }
 
     // MARK: - Features

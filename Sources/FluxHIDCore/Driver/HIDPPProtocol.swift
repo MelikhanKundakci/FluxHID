@@ -2,7 +2,7 @@ import Foundation
 
 /// Pure-Swift encoder/decoder for Logitech HID++ 2.0 (short/long reports).
 ///
-/// Report layout: `[reportID, deviceIndex, featureIndex, functionID | swID<<4, params…]`
+/// Report layout: `[reportID, deviceIndex, featureIndex, functionID<<4 | swID, params…]`
 /// - `0x10` short report, 3 parameter bytes
 /// - `0x11` long report, 16 parameter bytes
 /// Requests use swID 1…15; notifications use swID 0.
@@ -22,6 +22,7 @@ public enum HIDPPProtocol {
         case deviceName = 0x0005
         case batteryUnified = 0x1004
         case batteryStatus = 0x1000
+        case adjustableDpi = 0x2201
     }
 
     public struct Message: Equatable, Sendable {
@@ -130,6 +131,23 @@ public enum HIDPPProtocol {
         let level = Int(message.parameters[0])
         guard (0...100).contains(level) else { return nil }
         return BatteryReading(percent: level, statusCode: Int(message.parameters[2]))
+    }
+
+    // MARK: - DPI decode
+
+    /// Adjustable DPI (0x2201, function 2 `getSensorDpi`):
+    /// `[sensorIndex, dpiHi, dpiLo, …]` — DPI is big-endian.
+    public static func parseAdjustableDPI(_ message: Message) -> Int? {
+        guard message.parameters.count >= 3 else { return nil }
+        let dpi = Int(message.parameters[1]) << 8 | Int(message.parameters[2])
+        guard (100...30000).contains(dpi) else { return nil }
+        return dpi
+    }
+
+    /// Adjustable DPI (0x2201, function 3 `setSensorDpi`): `[sensor, hi, lo]`.
+    public static func adjustableDPIParameters(sensorIndex: UInt8 = 0, dpi: Int) -> [UInt8] {
+        let clamped = min(30000, max(100, dpi))
+        return [sensorIndex, UInt8((clamped >> 8) & 0xFF), UInt8(clamped & 0xFF)]
     }
 
     // MARK: - Device name decode
