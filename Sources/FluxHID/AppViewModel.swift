@@ -26,6 +26,9 @@ final class AppViewModel: ObservableObject {
     // actually need a push, instead of the old firehose.
     /// Menu-bar quick-select target when several DPI-capable mice exist.
     @Published var selectedDPIMouseID: String?
+    /// Name of the mouse FluxHID attributed the last standard button press
+    /// to (shown in the Mouse tab for verification).
+    @Published var lastObservedMouseDeviceName: String?
 
     @Published var settings: AppSettings {
         didSet {
@@ -247,6 +250,11 @@ final class AppViewModel: ObservableObject {
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.deviceStore.apply(devices: updated)
+                let ids = Set(updated.map(\.id))
+                if !self.knownDeviceIDs.isEmpty && !ids.subtracting(self.knownDeviceIDs).isEmpty {
+                    self.inputInterceptor.suppressMouseButtons(for: 1.5)
+                }
+                self.knownDeviceIDs = ids
                 self.flushPendingHardwareIfNeeded()
                 self.ensureDefaultMenuBarSelection(for: updated)
                 self.checkLowBattery(devices: updated)
@@ -287,6 +295,9 @@ final class AppViewModel: ObservableObject {
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.lastObservedMouseButton = buttonNumber
+                let trackerKey = MouseButtonPressTracker.shared.recentDeviceKey()
+                self.lastObservedMouseDeviceName = self.mice
+                    .first { $0.dongleKey == trackerKey }?.name
                 if self.isCapturingMouseButton {
                     let btn = Int(buttonNumber)
                     if btn >= 5 {
@@ -780,6 +791,9 @@ final class AppViewModel: ObservableObject {
 
     /// Per-device override; the shared binding stays as fallback.
     func setMouseButtonBinding(_ binding: MouseButtonBinding, for buttonNumber: Int, deviceKey: String) {
+        if NavDebugLog.isEnabled {
+            NavDebugLog.log("binding set button=\(buttonNumber) action=\(binding.action.rawValue) device=\(deviceKey)")
+        }
         mutateActiveProfile { $0.setBinding(binding, forMouseButton: buttonNumber, deviceKey: deviceKey) }
     }
 
@@ -1011,6 +1025,7 @@ final class AppViewModel: ObservableObject {
     /// `onDevicesChanged` (bugfix 4c-2 #1: previously a profile activated
     /// with no mouse connected was silently dropped).
     private var pendingHardwareProfile: DeviceProfile?
+    private var knownDeviceIDs: Set<String> = []
 
     /// Explicit commit-diff routing (Phase 4c-2). Replaces the old
     /// didSet firehose (full snapshot push on *any* change):

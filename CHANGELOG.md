@@ -14,6 +14,18 @@
 - Lighting hides the RGB controls when no RGB-capable device is active and
   explains that many devices offer no RGB over Bluetooth (Corsair gate).
 
+### Input: phantom-click guard and macOS action catalog
+- Ignore side/middle mouse button events for 2 s after the tap starts and
+  1.5 s after a device is re-added. Phantom reports from re-enumerating
+  devices no longer navigate the frontmost app; swallowed events are
+  logged under the developer input log.
+- New assignable actions: Show Desktop, Launchpad, Spotlight, screenshots
+  (area/screen/options), Lock Screen, volume up/down, next/previous
+  track, brightness up/down, close window, quit app, fullscreen, window
+  switcher, new/reopen tab, cut, select all, undo, redo.
+- The Mouse tab shows which device a detected button press was
+  attributed to, making per-device binding verification explicit.
+
 ### Corsair extras, DPI writes and profile switching
 - Open the Bragi **Usage 2 notification interface** that was previously
   treated as passive: the extra mouse buttons now arrive as vendor

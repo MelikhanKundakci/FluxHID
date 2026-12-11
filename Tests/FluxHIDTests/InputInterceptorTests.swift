@@ -336,4 +336,30 @@ final class InputInterceptorTests: XCTestCase {
         XCTAssertTrue((0...50).contains(forward), "Forward keycode \(forward) out of scannable range")
         XCTAssertNotEqual(back, forward)
     }
+    // MARK: Per-device button bindings
+
+    func testPerDeviceBindingAppliesOnlyToAttributedMouse() {
+        var profile = DeviceProfile()
+        profile.setBinding(MouseButtonBinding(action: .sniperDPI), forMouseButton: 3, deviceKey: "device-a")
+        let interceptor = InputInterceptor(profile: profile, macros: [])
+
+        var sniperActivated = false
+        interceptor.onSniperModeChanged = { active in
+            if active { sniperActivated = true }
+        }
+
+        MouseButtonPressTracker.shared.record(deviceKey: "device-a")
+        let attributed = otherMouseEvent(buttonNumber: 3, down: true)
+        XCTAssertNil(interceptor.handleOtherMouseEventForTesting(type: .otherMouseDown, event: attributed))
+        drainMainQueue()
+        XCTAssertTrue(sniperActivated, "Device A must use its own sniper binding")
+
+        sniperActivated = false
+        MouseButtonPressTracker.shared.record(deviceKey: "device-b")
+        let other = otherMouseEvent(buttonNumber: 3, down: true)
+        XCTAssertNil(interceptor.handleOtherMouseEventForTesting(type: .otherMouseDown, event: other))
+        drainMainQueue()
+        XCTAssertFalse(sniperActivated, "Device B must fall back to the shared binding")
+    }
+
 }

@@ -194,6 +194,29 @@ public enum MouseButtonAction: String, Codable, Sendable, CaseIterable, Identifi
     case dpiCycle
     case nextProfile
     case previousProfile
+    case showDesktop
+    case launchpad
+    case spotlight
+    case screenshotArea
+    case screenshotFull
+    case screenshotOptions
+    case lockScreen
+    case volumeUp
+    case volumeDown
+    case nextTrack
+    case previousTrack
+    case brightnessUp
+    case brightnessDown
+    case closeWindow
+    case quitApp
+    case fullscreen
+    case switchWindow
+    case newTab
+    case reopenTab
+    case cut
+    case selectAll
+    case undo
+    case redo
 
     public var id: String { rawValue }
 

@@ -177,6 +177,10 @@ public final class InputInterceptor: @unchecked Sendable {
 
     private static let actionQueue = DispatchQueue(label: "dev.fluxhid.input.actions", qos: .userInteractive)
 
+    /// Startup/reconnect grace window: phantom side-button reports from a
+    /// device that is re-enumerating must not navigate the frontmost app.
+    private var mouseButtonGuardUntil: CFAbsoluteTime = 0
+
     private var lock = os_unfair_lock_s()
     private var profile: DeviceProfile
     private var macrosByID: [UUID: MacroDefinition] = [:]
@@ -277,6 +281,7 @@ public final class InputInterceptor: @unchecked Sendable {
         eventTap = tap
         runLoopSource = source
         isStarted = true
+        mouseButtonGuardUntil = CFAbsoluteTimeGetCurrent() + 2.0
         os_unfair_lock_unlock(&lock)
 
         notifyStatsChanged()
@@ -300,6 +305,13 @@ public final class InputInterceptor: @unchecked Sendable {
             CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes)
         }
         notifyStatsChanged()
+    }
+
+    /// Extends the startup/reconnect guard (e.g. when a device is re-added).
+    public func suppressMouseButtons(for seconds: TimeInterval) {
+        os_unfair_lock_lock(&lock)
+        mouseButtonGuardUntil = max(mouseButtonGuardUntil, CFAbsoluteTimeGetCurrent() + seconds)
+        os_unfair_lock_unlock(&lock)
     }
 
     public func setMouseButtonCaptureMode(_ enabled: Bool) {
@@ -410,10 +422,22 @@ public final class InputInterceptor: @unchecked Sendable {
         )
         os_unfair_lock_unlock(&lock)
 
+        let mouseButton = event.getIntegerValueField(.mouseEventButtonNumber)
+        if type == .otherMouseDown || type == .otherMouseUp {
+            os_unfair_lock_lock(&lock)
+            let guarded = CFAbsoluteTimeGetCurrent() < mouseButtonGuardUntil
+            os_unfair_lock_unlock(&lock)
+            if guarded {
+                if NavDebugLog.isEnabled {
+                    NavDebugLog.log("guard swallowed button=\(mouseButton)")
+                }
+                return nil
+            }
+        }
         if NavDebugLog.isEnabled,
            type == .otherMouseDown || type == .otherMouseUp || type == .leftMouseDown || type == .rightMouseDown {
-            let button = event.getIntegerValueField(.mouseEventButtonNumber)
-            NavDebugLog.log("tap event type=\(type.rawValue) button=\(button)")
+            let device = MouseButtonPressTracker.shared.recentDeviceKey() ?? "nil"
+            NavDebugLog.log("tap event type=\(type.rawValue) button=\(mouseButton) device=\(device)")
         }
         let (effects, decision) = InputDecisionEngine.decide(type: type, event: event, snapshot: snapshot, chatter: chatterFilter)
         dispatchSideEffects(effects)
@@ -531,6 +555,53 @@ public final class InputInterceptor: @unchecked Sendable {
             postMediaKey(16)
         case .mute:
             postMediaKey(7)
+        case .showDesktop:
+            sendKeyShortcut(keyCode: 103, flags: .maskSecondaryFn)
+        case .launchpad:
+            let url = URL(fileURLWithPath: "/System/Applications/Launchpad.app")
+            NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
+        case .spotlight:
+            sendKeyShortcut(keyCode: 49, flags: .maskCommand)
+        case .screenshotArea:
+            sendKeyShortcut(keyCode: 21, flags: [.maskCommand, .maskShift])
+        case .screenshotFull:
+            sendKeyShortcut(keyCode: 20, flags: [.maskCommand, .maskShift])
+        case .screenshotOptions:
+            sendKeyShortcut(keyCode: 23, flags: [.maskCommand, .maskShift])
+        case .lockScreen:
+            sendKeyShortcut(keyCode: 12, flags: [.maskControl, .maskCommand])
+        case .volumeUp:
+            postMediaKey(0)
+        case .volumeDown:
+            postMediaKey(1)
+        case .nextTrack:
+            postMediaKey(17)
+        case .previousTrack:
+            postMediaKey(18)
+        case .brightnessUp:
+            postMediaKey(2)
+        case .brightnessDown:
+            postMediaKey(3)
+        case .closeWindow:
+            sendKeyShortcut(keyCode: 13, flags: .maskCommand)
+        case .quitApp:
+            sendKeyShortcut(keyCode: 12, flags: .maskCommand)
+        case .fullscreen:
+            sendKeyShortcut(keyCode: 3, flags: [.maskControl, .maskCommand])
+        case .switchWindow:
+            sendKeyShortcut(keyCode: 50, flags: .maskCommand)
+        case .newTab:
+            sendKeyShortcut(keyCode: 17, flags: .maskCommand)
+        case .reopenTab:
+            sendKeyShortcut(keyCode: 17, flags: [.maskCommand, .maskShift])
+        case .cut:
+            sendKeyShortcut(keyCode: 7, flags: .maskCommand)
+        case .selectAll:
+            sendKeyShortcut(keyCode: 0, flags: .maskCommand)
+        case .undo:
+            sendKeyShortcut(keyCode: 6, flags: .maskCommand)
+        case .redo:
+            sendKeyShortcut(keyCode: 6, flags: [.maskCommand, .maskShift])
         }
     }
 

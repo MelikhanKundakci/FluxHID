@@ -419,6 +419,11 @@ struct MouseView: View {
                         Text(viewModel.tr("mouse.lastButton", Int(btnIndex) + 1, Int(btnIndex)))
                             .font(.caption.monospacedDigit())
                             .foregroundStyle(.cyan)
+                        if let name = viewModel.lastObservedMouseDeviceName {
+                            Text("· \(name)")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
                     } else if viewModel.lastObservedVendorButton == nil {
                         Text(viewModel.tr("mouse.pressToTest"))
                             .font(.caption)
