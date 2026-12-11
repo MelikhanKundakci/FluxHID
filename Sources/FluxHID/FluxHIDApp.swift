@@ -79,7 +79,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func showPanel() {
-        guard let viewModel, let button = statusItem?.button else { return }
+        guard let viewModel, let button = statusItem?.button else {
+            return
+        }
 
         if panel == nil {
             let content = MenuBarView(viewModel: viewModel) { [weak self] in

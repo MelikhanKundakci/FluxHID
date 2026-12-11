@@ -37,7 +37,13 @@ APP_DST="/Applications/FluxHID.app"
 echo "▶ Stopping running FluxHID…"
 osascript -e 'tell application "FluxHID" to quit' >/dev/null 2>&1 || true
 pkill -x FluxHID >/dev/null 2>&1 || true
-sleep 1
+# Wait until the old instance is really gone; otherwise `open` just
+# activates the dying process and the new build never starts (menu bar
+# icon without target, "restart needed" symptom).
+for _ in $(seq 1 50); do
+    pgrep -x FluxHID >/dev/null 2>&1 || break
+    sleep 0.1
+done
 
 echo "▶ Installing to $APP_DST…"
 rm -rf "$APP_DST"

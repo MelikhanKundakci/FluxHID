@@ -820,7 +820,7 @@ public final class FluxHIDManager: @unchecked Sendable {
     private func startLogitechProbeTimer() {
         logitechProbeTimer?.cancel()
         let timer = DispatchSource.makeTimerSource(queue: logitechQueue)
-        timer.schedule(deadline: .now() + .seconds(2), repeating: .seconds(10))
+        timer.schedule(deadline: .now() + .seconds(2), repeating: .seconds(20))
         timer.setEventHandler { [weak self] in
             self?.probeLogitechSessions()
         }
@@ -830,11 +830,20 @@ public final class FluxHIDManager: @unchecked Sendable {
 
     /// Slow-path Logitech probe on its own queue; results are cached and the
     /// normal device snapshot is rebuilt afterwards (fast).
+    private var logitechProbeInFlight = false
+
     private func probeLogitechSessions() {
         channelsLock.lock()
         let sessions = Array(logitechSessions.values)
+        let busy = logitechProbeInFlight
+        if !busy { logitechProbeInFlight = true }
         channelsLock.unlock()
-        guard !sessions.isEmpty else { return }
+        guard !sessions.isEmpty, !busy else { return }
+        defer {
+            channelsLock.lock()
+            logitechProbeInFlight = false
+            channelsLock.unlock()
+        }
 
         var cache: [String: [LogitechSession.DeviceInfo]] = [:]
         for session in sessions {
