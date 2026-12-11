@@ -19,6 +19,7 @@ public enum HIDPPProtocol {
 
     public enum Feature: UInt16 {
         case root = 0x0000
+        case featureSet = 0x0001
         case deviceName = 0x0005
         case batteryUnified = 0x1004
         case batteryStatus = 0x1000
@@ -133,6 +134,23 @@ public enum HIDPPProtocol {
         let level = Int(message.parameters[0])
         guard (0...100).contains(level) else { return nil }
         return BatteryReading(percent: level, statusCode: Int(message.parameters[2]))
+    }
+
+    // MARK: - Feature set (0x0001)
+
+    /// featureSet fn 0: number of table entries (root at index 0 excluded).
+    public static func parseFeatureSetCount(_ message: Message) -> Int? {
+        guard let first = message.parameters.first else { return nil }
+        return Int(first)
+    }
+
+    /// featureSet fn 1: `[idHi, idLo, type, version, …]`.
+    public static func parseFeatureSetEntry(_ message: Message) -> (id: UInt16, version: UInt8)? {
+        let params = message.parameters
+        guard params.count >= 2 else { return nil }
+        let id = UInt16(params[0]) << 8 | UInt16(params[1])
+        let version = params.count >= 4 ? params[3] : 0
+        return (id, version)
     }
 
     // MARK: - DPI decode

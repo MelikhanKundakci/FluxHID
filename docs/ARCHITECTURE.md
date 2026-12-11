@@ -88,6 +88,30 @@ goal is *isolated and justified*, not zero. Phase 5b burns the list down
 and flips `FluxHIDCore` to `.v6` via `swiftSettings`; the app target stays
 on `.v5` until needed.
 
+## 4b. Logitech HID++ specifics (Phase 7)
+
+- **Framing:** HID++ 2.0 byte 3 is `functionID << 4 | softwareID`; feature
+  IDs travel big-endian. A reversed nibble order silently turns
+  `getFeature` into a root ping — the Bolt receiver then never returns
+  feature indexes (no name/battery).
+- **Channel:** one serialized request in flight per interface
+  (`HIDPPChannel`, `ioLock`). Pending requests live in a map keyed by
+  `(deviceIndex, featureIndex, functionID, softwareID)`; timed-out keys
+  are marked stale so a late reply cannot complete a request that reuses
+  the same bytes. `detachDevice` wakes waiters immediately.
+- **Wake-up latency:** paired devices sleep. The first request uses the
+  adaptive wake timeout (8 s), follow-ups 2 s, and user-initiated writes
+  1.5 s so rapid DPI cycling never queues multi-second requests.
+- **Discovery:** the `0x0001` feature table is read once per connection and
+  fills the feature-index cache. Capabilities and queries are gated on it,
+  so unsupported features are neither shown nor probed.
+- **Writes are optimistic:** DPI changes update the visible state and a
+  debounced probe verifies them later; notifications (backlight, device
+  activity) refresh state without waiting for the 60 s poll.
+- **Queue separation:** HID++ traffic runs on `dev.fluxhid.logitech.work`,
+  never on the Bragi `workQueue`, so sleep/wake latency cannot block
+  Corsair I/O.
+
 ## 5. Bluetooth notes (Phase 6)
 
 - **Corsair Bragi via Bluetooth (best-effort since the 2026-12 add-on):**
@@ -99,8 +123,9 @@ on `.v5` until needed.
   until tested with real Corsair hardware over Bluetooth (MX matrix below).
 - **Logitech:** Bolt/Unifying (receiver multiplex, `deviceIndex`,
   HID++ feature discovery) vs. direct Bluetooth (single gepaired HID
-  device, no multiplex) are separate transports — verify separately.
-  MX Master 3S / MX Keys USB-C is charge-only (no wired HID++).
+  device, no multiplex) are separate transports. Both are live-verified
+  with the MX Master 3S and MX Keys S. MX Master 3S / MX Keys USB-C is
+  charge-only (no wired HID++).
 - **Razer:** no wireless hardware available — never mark BT cells as
   verified; fake/fixture path only until a device exists.
 

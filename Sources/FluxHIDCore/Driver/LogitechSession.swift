@@ -21,6 +21,9 @@ final class LogitechSession {
     private let channel: HIDPPChannel
     let descriptor: HIDDeviceDescriptor
     private var featureCache: [UInt32: UInt8] = [:]
+    /// Per-device feature IDs from the 0x0001 table. Immutable per connection.
+    private var featureTable: [UInt8: [UInt16]] = [:]
+    private var pendingFeatureLogs: [(UInt8, [UInt16])] = []
     private var nameCache: [UInt8: String] = [:]
     private var dpiCache: [UInt8: Int] = [:]
     private var dpiListCache: [UInt8: [Int]] = [:]
@@ -99,6 +102,7 @@ final class LogitechSession {
 
         if fullScan {
             let found = channel.scanPresence(candidates, timeout: 8.0)
+            if !found.isEmpty { isAwake = true }
             if !found.isEmpty {
                 for index in candidates {
                     if found.contains(index) {
@@ -118,6 +122,7 @@ final class LogitechSession {
             // Cheap refresh of known devices (short window, burst).
             let known = Array(presentIndexes)
             let found = channel.scanPresence(known, timeout: isAwake ? 2.0 : 8.0)
+            if !found.isEmpty { isAwake = true }
             for index in known where !found.contains(index) {
                 let misses = (missCounts[index] ?? 0) + 1
                 missCounts[index] = misses
@@ -127,6 +132,12 @@ final class LogitechSession {
                 }
             }
             for index in found { missCounts[index] = 0 }
+        }
+
+        if isAwake {
+            for index in presentIndexes where featureTable[index] == nil {
+                _ = ensureFeatureTable(index: index)
+            }
         }
 
         let infos = presentIndexes.sorted().compactMap { deviceInfo(index: $0) }
@@ -224,6 +235,70 @@ final class LogitechSession {
         return ok
     }
 
+    /// Enumerates the HID++ feature table (0x0001) once per connection and
+    /// fills `featureCache`, so capabilities derive from what the device
+    /// actually advertises instead of probing blindly.
+    @discardableResult
+    private func ensureFeatureTable(index: UInt8) -> [UInt16]? {
+        if let cached = featureTable[index] { return cached }
+        guard let setIndex = rootFeatureIndex(.featureSet, deviceIndex: index),
+              let countResponse = request(deviceIndex: index, featureIndex: setIndex, functionID: 0, parameters: [0x00, 0x00, 0x00]),
+              let rawCount = HIDPPProtocol.parseFeatureSetCount(countResponse) else {
+            return nil
+        }
+        let count = min(64, max(0, rawCount))
+        guard count > 0 else {
+            featureTable[index] = []
+            return []
+        }
+
+        var ids: [UInt16] = []
+        for entryIndex in 1...count {
+            var entry: (id: UInt16, version: UInt8)?
+            for _ in 0..<2 where entry == nil {
+                if let response = request(
+                    deviceIndex: index,
+                    featureIndex: setIndex,
+                    functionID: 1,
+                    parameters: [UInt8(entryIndex), 0x00, 0x00]
+                ) {
+                    entry = HIDPPProtocol.parseFeatureSetEntry(response)
+                }
+            }
+            guard let entry else { continue }
+            ids.append(entry.id)
+            let key = (UInt32(index) << 16) | UInt32(entry.id)
+            featureCache[key] = UInt8(entryIndex)
+        }
+        guard !ids.isEmpty else { return nil }
+        featureTable[index] = ids
+        pendingFeatureLogs.append((index, ids))
+        return ids
+    }
+
+    /// `featureIndex` for the discovery feature itself (no table gating).
+    private func rootFeatureIndex(_ feature: HIDPPProtocol.Feature, deviceIndex: UInt8) -> UInt8? {
+        let key = (UInt32(deviceIndex) << 16) | UInt32(feature.rawValue)
+        if let cached = featureCache[key] { return cached }
+        guard let response = request(
+            deviceIndex: deviceIndex,
+            featureIndex: 0x00,
+            functionID: 0,
+            parameters: HIDPPProtocol.featureIDBytes(feature.rawValue)
+        ), let index = HIDPPProtocol.featureIndex(fromRootResponse: response) else {
+            return nil
+        }
+        featureCache[key] = index
+        return index
+    }
+
+    /// Drains discovery results once so the manager can log them.
+    func drainFeatureLogs() -> [(UInt8, [UInt16])] {
+        let logs = pendingFeatureLogs
+        pendingFeatureLogs = []
+        return logs
+    }
+
     /// Adjustable DPI list (0x2201, fn 1); cached because it is static.
     private func deviceDPIValues(index: UInt8) -> [Int]? {
         if let cached = dpiListCache[index] { return cached }
@@ -285,6 +360,12 @@ final class LogitechSession {
     private func featureIndex(_ feature: HIDPPProtocol.Feature, deviceIndex: UInt8) -> UInt8? {
         let key = (UInt32(deviceIndex) << 16) | UInt32(feature.rawValue)
         if let cached = featureCache[key] { return cached }
+        // Root and featureSet are always available; everything else must be
+        // advertised by the device table once discovery succeeded.
+        if feature != .root, feature != .featureSet,
+           let table = featureTable[deviceIndex], !table.contains(feature.rawValue) {
+            return nil
+        }
         let response = request(
             deviceIndex: deviceIndex,
             featureIndex: 0x00,

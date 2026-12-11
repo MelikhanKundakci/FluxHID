@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### Logitech HID++ support (Bolt, Unifying, Bluetooth)
+- Device discovery with names and battery; DPI read/write with
+  device-reported limits; DPI up/down/cycle button actions and Sniper DPI;
+  keyboard backlight read/write with live Fn-key updates; report rate where
+  the device advertises it (`0x8060`); feature-table discovery (`0x0001`).
+- Fixed HID++ framing (function/software-ID nibble order and big-endian
+  feature IDs), receiver interface churn, and 8 s wake-up timeouts. Writes
+  are optimistic and debounced so DPI cycling no longer stalls the mouse.
+- Menu bar: real keyboard-backlight slider, dynamic panel sizing, reliable
+  first click after launch. Arrow-based system shortcuts now include the
+  Fn flag, so Mission Control, App Exposé and Spaces work from mouse
+  buttons; the first vendor-button report no longer fires spurious actions.
+
 - **Live-UI regression fix (DPI/menu-bar battery):** device and input
   updates landed in the new projection stores without forwarding their
   `objectWillChange`, so views froze (DPI readout, menu-bar battery stayed

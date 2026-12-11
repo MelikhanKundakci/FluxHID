@@ -901,6 +901,14 @@ public final class FluxHIDManager: @unchecked Sendable {
         var cache: [String: [LogitechSession.DeviceInfo]] = [:]
         for session in sessions {
             cache[session.descriptor.groupKey] = session.probe()
+            for (index, ids) in session.drainFeatureLogs() {
+                let text = ids.map { String(format: "0x%04X", $0) }.joined(separator: " ")
+                self.logEvent(
+                    deviceName: session.descriptor.productName,
+                    kind: .info,
+                    detail: "HID++ device \(index) features: \(text)"
+                )
+            }
         }
         channelsLock.lock()
         logitechDeviceCache = cache

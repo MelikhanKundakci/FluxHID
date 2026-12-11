@@ -62,6 +62,28 @@ Hardware telemetry, DPI, polling rate, sleep timer, and RGB control support **80
 - **Accessories:** MM800 Polaris, MM700 RGB, ST100 RGB
 - **Unknown `0x1B1C` Bragi devices:** Automatically probed dynamically at runtime.
 
+### Logitech (HID++ 2.0)
+
+Supported over **Bolt/Unifying receivers** (multiplexed device indexes) and
+**Bluetooth** (direct HID++), with capabilities derived from the device's
+own feature table (`0x0001`):
+- **Telemetry:** device name (`0x0005`), unified/legacy battery (`0x1004`, `0x1000`)
+- **Mice:** DPI read/write (`0x2201`) bounded by the device-reported DPI list,
+  report rate (`0x8060`) where the device advertises it
+- **Keyboards:** white backlight read/write (`0x1982`) including live updates
+  when brightness is changed with the keyboard's Fn keys
+- **Buttons:** the universal remapper covers standard mouse buttons; Logitech
+  mice also get the five DPI-stage actions (up/down/cycle) and Sniper DPI
+- **Live updates:** HID++ notifications refresh the UI without polling
+
+Live-verified: **MX Master 3S** and **MX Keys S** over Bolt and Bluetooth.
+The MX Master 3S exposes no adjustable report rate (fixed ~125 Hz) — the
+control is hidden for such devices. Other HID++ devices are probed
+generically; unsupported features are not shown.
+
+**Razer:** not live-verified (no hardware available); no support is claimed
+until tested with a real device.
+
 ---
 
 ## Installation

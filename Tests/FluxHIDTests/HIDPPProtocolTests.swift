@@ -211,5 +211,38 @@ final class HIDPPProtocolTests: XCTestCase {
         XCTAssertNil(HIDPPProtocol.parseDPIList(message))
     }
 
+    // MARK: - Feature set (0x0001)
+
+    func testFeatureSetCount() {
+        let message = HIDPPProtocol.Message(
+            deviceIndex: 1, featureIndex: 0x04, functionID: 0, softwareID: 3,
+            parameters: [12, 0, 0]
+        )
+        XCTAssertEqual(HIDPPProtocol.parseFeatureSetCount(message), 12)
+        let empty = HIDPPProtocol.Message(
+            deviceIndex: 1, featureIndex: 0x04, functionID: 0, softwareID: 3,
+            parameters: []
+        )
+        XCTAssertNil(HIDPPProtocol.parseFeatureSetCount(empty))
+    }
+
+    func testFeatureSetEntryIsBigEndianWithVersion() {
+        let message = HIDPPProtocol.Message(
+            deviceIndex: 1, featureIndex: 0x04, functionID: 1, softwareID: 4,
+            parameters: [0x10, 0x04, 0x00, 0x03, 0x00]
+        )
+        let entry = HIDPPProtocol.parseFeatureSetEntry(message)
+        XCTAssertEqual(entry?.id, 0x1004)
+        XCTAssertEqual(entry?.version, 3)
+    }
+
+    func testFeatureSetEntryRejectsShortPayload() {
+        let message = HIDPPProtocol.Message(
+            deviceIndex: 1, featureIndex: 0x04, functionID: 1, softwareID: 4,
+            parameters: [0x10]
+        )
+        XCTAssertNil(HIDPPProtocol.parseFeatureSetEntry(message))
+    }
+
 }
 

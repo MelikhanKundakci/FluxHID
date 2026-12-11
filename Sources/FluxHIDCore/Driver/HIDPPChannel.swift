@@ -16,9 +16,16 @@ final class HIDPPChannel {
 
     private let ioLock = NSLock()
     private let stateLock = NSLock()
-    private var pendingKey: UInt32?
-    private var pendingSemaphore: DispatchSemaphore?
-    private var pendingResponse: [UInt8]?
+    private struct PendingRequest {
+        let semaphore: DispatchSemaphore
+        var response: [UInt8]?
+    }
+
+    /// One entry per in-flight request keyed by (device, feature, function,
+    /// software ID). Serialized by `ioLock`, but the map keeps late responses
+    /// addressable and lets their software IDs be marked stale.
+    private var pendingRequests: [UInt32: PendingRequest] = [:]
+    private var staleKeys: [UInt32: CFAbsoluteTime] = [:]
     private var nextSoftwareID: UInt8 = 1
 
     // Burst presence scan (Bolt/Unifying answer with variable latency;
@@ -72,13 +79,14 @@ final class HIDPPChannel {
         guard let endpoint else { return nil }
 
         stateLock.lock()
-        let softwareID = nextSoftwareID
-        nextSoftwareID = nextSoftwareID == 15 ? 1 : nextSoftwareID + 1
-        let key = Self.pendingKey(deviceIndex: deviceIndex, featureIndex: featureIndex, functionID: functionID, softwareID: softwareID)
-        pendingKey = key
-        pendingResponse = nil
+        pruneStaleKeysLocked()
+        let (softwareID, key) = allocateKeyLocked(
+            deviceIndex: deviceIndex,
+            featureIndex: featureIndex,
+            functionID: functionID
+        )
         let semaphore = DispatchSemaphore(value: 0)
-        pendingSemaphore = semaphore
+        pendingRequests[key] = PendingRequest(semaphore: semaphore, response: nil)
         stateLock.unlock()
 
         let packet = HIDPPProtocol.buildRequest(
@@ -91,7 +99,7 @@ final class HIDPPChannel {
         // Receivers require the report ID *inside* the data buffer (7/20 B).
         let status = endpoint.sendOutputReport(packet, reportID: CFIndex(packet[0]))
         guard status == kIOReturnSuccess else {
-            clearPending()
+            removePending(key)
             return nil
         }
 
@@ -99,19 +107,21 @@ final class HIDPPChannel {
         while true {
             let remaining = deadline - CFAbsoluteTimeGetCurrent()
             if remaining <= 0 {
-                clearPending()
+                removePending(key)
+                markStale(key)
                 return nil
             }
             let result = semaphore.wait(timeout: .now() + remaining)
+
             stateLock.lock()
-            let response = pendingResponse
-            pendingResponse = nil
-            stateLock.unlock()
-            guard result == .success, let response else {
-                clearPending()
-                return nil
+            let response = pendingRequests[key]?.response
+            let stillPending = pendingRequests[key] != nil
+            if response != nil {
+                pendingRequests.removeValue(forKey: key)
             }
-            if let message = HIDPPProtocol.parse(response),
+            stateLock.unlock()
+
+            if let response, let message = HIDPPProtocol.parse(response),
                !message.isNotification,
                Self.pendingKey(
                    deviceIndex: message.deviceIndex,
@@ -119,32 +129,68 @@ final class HIDPPChannel {
                    functionID: message.functionID,
                    softwareID: message.softwareID
                ) == key {
-                clearPending()
                 return message
             }
-            // unrelated report — keep waiting until deadline
-            stateLock.lock()
-            pendingSemaphore = semaphore
-            stateLock.unlock()
+            if result == .timedOut || !stillPending {
+                if result == .timedOut {
+                    removePending(key)
+                    markStale(key)
+                }
+                return nil
+            }
+            // Unrelated report — keep waiting until the deadline.
         }
     }
 
-    private func clearPending() {
+    private func pruneStaleKeysLocked() {
+        let cutoff = CFAbsoluteTimeGetCurrent() - 8
+        staleKeys = staleKeys.filter { $0.value > cutoff }
+    }
+
+    /// Rotates through software IDs 1…15 and skips keys whose previous
+    /// request timed out recently, so a late reply cannot complete a fresh
+    /// request that happens to reuse the same bytes.
+    private func allocateKeyLocked(deviceIndex: UInt8, featureIndex: UInt8, functionID: UInt8) -> (UInt8, UInt32) {
+        var fallback: (UInt8, UInt32)?
+        for _ in 0..<15 {
+            let softwareID = nextSoftwareID
+            nextSoftwareID = nextSoftwareID == 15 ? 1 : nextSoftwareID + 1
+            let key = Self.pendingKey(
+                deviceIndex: deviceIndex,
+                featureIndex: featureIndex,
+                functionID: functionID,
+                softwareID: softwareID
+            )
+            if fallback == nil { fallback = (softwareID, key) }
+            if staleKeys[key] == nil {
+                return (softwareID, key)
+            }
+        }
+        let chosen = fallback!
+        staleKeys.removeValue(forKey: chosen.1)
+        return chosen
+    }
+
+    private func removePending(_ key: UInt32) {
         stateLock.lock()
-        pendingKey = nil
-        pendingSemaphore = nil
-        pendingResponse = nil
+        pendingRequests.removeValue(forKey: key)
+        stateLock.unlock()
+    }
+
+    private func markStale(_ key: UInt32) {
+        stateLock.lock()
+        staleKeys[key] = CFAbsoluteTimeGetCurrent()
         stateLock.unlock()
     }
 
     private func wakePending() {
         stateLock.lock()
-        let semaphore = pendingSemaphore
-        pendingResponse = nil
-        pendingSemaphore = nil
-        pendingKey = nil
+        let semaphores = pendingRequests.values.map(\.semaphore)
+        pendingRequests.removeAll()
         stateLock.unlock()
-        semaphore?.signal()
+        for semaphore in semaphores {
+            semaphore.signal()
+        }
     }
 
     /// Sends root `getFeature(0x0000)` to all given device indexes at once
@@ -214,22 +260,20 @@ final class HIDPPChannel {
             onNotification?(message)
             return
         }
-        stateLock.lock()
-        let matches = pendingKey == Self.pendingKey(
+        let key = Self.pendingKey(
             deviceIndex: message.deviceIndex,
             featureIndex: message.featureIndex,
             functionID: message.functionID,
             softwareID: message.softwareID
         )
-        let semaphore = pendingSemaphore
-        if matches {
-            pendingResponse = report
-            pendingSemaphore = nil
+        stateLock.lock()
+        var semaphore: DispatchSemaphore?
+        if pendingRequests[key] != nil {
+            pendingRequests[key]?.response = report
+            semaphore = pendingRequests[key]?.semaphore
         }
         stateLock.unlock()
-        if matches {
-            semaphore?.signal()
-        }
+        semaphore?.signal()
     }
 
     private static func pendingKey(deviceIndex: UInt8, featureIndex: UInt8, functionID: UInt8, softwareID: UInt8) -> UInt32 {

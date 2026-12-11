@@ -445,24 +445,17 @@ final class AppViewModel: ObservableObject {
         let targets = mice.filter { $0.isConnected && $0.capabilities.supportsDPI }
         let stages = activeProfile.dpiStages.map(\.dpiX)
         guard !targets.isEmpty, !stages.isEmpty else { return }
-        let ascending = Array(Set(stages)).sorted()
+        let direction: DPIStepDirection
+        switch action {
+        case .dpiUp: direction = .up
+        case .dpiDown: direction = .down
+        case .dpiCycle: direction = .cycle
+        default: return
+        }
 
         for mouse in targets {
-            let current = mouse.dpiX ?? stages[0]
-            let next: Int
-            switch action {
-            case .dpiUp:
-                next = ascending.first { $0 > current } ?? ascending[ascending.count - 1]
-            case .dpiDown:
-                next = ascending.last { $0 < current } ?? ascending[0]
-            case .dpiCycle:
-                if let index = stages.firstIndex(of: current) {
-                    next = stages[(index + 1) % stages.count]
-                } else {
-                    next = stages.first { $0 > current } ?? stages[0]
-                }
-            default:
-                return
+            guard let next = DPIStepper.next(current: mouse.dpiX, stages: stages, direction: direction) else {
+                continue
             }
             hidManager.setDPI(device: mouse, dpiX: next)
         }
