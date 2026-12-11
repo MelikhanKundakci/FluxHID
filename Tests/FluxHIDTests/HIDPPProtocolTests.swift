@@ -144,5 +144,34 @@ final class HIDPPProtocolTests: XCTestCase {
         XCTAssertEqual(params[3], 0)
     }
 
+    // MARK: - Report rate (0x8060)
+
+    func testReportRateMillisecondsToHertz() {
+        XCTAssertEqual(HIDPPProtocol.reportRateHz(fromMilliseconds: 1), 1000)
+        XCTAssertEqual(HIDPPProtocol.reportRateHz(fromMilliseconds: 2), 500)
+        XCTAssertEqual(HIDPPProtocol.reportRateHz(fromMilliseconds: 4), 250)
+        XCTAssertEqual(HIDPPProtocol.reportRateHz(fromMilliseconds: 8), 125)
+        XCTAssertNil(HIDPPProtocol.reportRateHz(fromMilliseconds: 3))
+        XCTAssertNil(HIDPPProtocol.reportRateHz(fromMilliseconds: 0))
+        XCTAssertNil(HIDPPProtocol.reportRateHz(fromMilliseconds: nil))
+    }
+
+    func testReportRateHertzToMilliseconds() {
+        XCTAssertEqual(HIDPPProtocol.reportRateMilliseconds(forHz: 1000), 1)
+        XCTAssertEqual(HIDPPProtocol.reportRateMilliseconds(forHz: 500), 2)
+        XCTAssertEqual(HIDPPProtocol.reportRateMilliseconds(forHz: 250), 4)
+        XCTAssertEqual(HIDPPProtocol.reportRateMilliseconds(forHz: 125), 8)
+        XCTAssertNil(HIDPPProtocol.reportRateMilliseconds(forHz: 144))
+    }
+
+    func testReportRateListBitmap() {
+        let list: UInt8 = 0b0000_1010 // 2 ms and 4 ms
+        XCTAssertFalse(HIDPPProtocol.supportsReportRate(list, milliseconds: 1))
+        XCTAssertTrue(HIDPPProtocol.supportsReportRate(list, milliseconds: 2))
+        XCTAssertTrue(HIDPPProtocol.supportsReportRate(list, milliseconds: 4))
+        XCTAssertFalse(HIDPPProtocol.supportsReportRate(list, milliseconds: 8))
+        XCTAssertFalse(HIDPPProtocol.supportsReportRate(nil, milliseconds: 2))
+    }
+
 }
 

@@ -400,6 +400,19 @@ public final class FluxHIDManager: @unchecked Sendable {
 
     public func setPollingRate(device: PeripheralState, rate: PollingRate) {
         guard device.capabilities.supportsPollingRate || device.capabilities.supportsDPI else { return }
+        if device.protocolKind == .hidpp {
+            logitechQueue.async { [weak self] in
+                guard let self, let session = self.logitechSession(for: device.dongleKey) else { return }
+                let applied = session.setReportRate(deviceIndex: device.childId, hz: Int(rate.rawValue))
+                self.logEvent(
+                    deviceName: device.name,
+                    kind: applied ? .info : .timeout,
+                    detail: "HID++ report rate \(rate.shortLabel)"
+                )
+                self.probeLogitechSessions()
+            }
+            return
+        }
         workQueue.async { [weak self] in
             guard let self, let channel = self.channel(for: device.dongleKey) else { return }
             let framing = channel.detectedFraming ?? .standard
@@ -887,6 +900,29 @@ public final class FluxHIDManager: @unchecked Sendable {
         }
     }
 
+    private var logitechFastProbeItems: [String: DispatchWorkItem] = [:]
+    private var lastLogitechFastProbe: [String: CFAbsoluteTime] = [:]
+
+    /// A HID++ notification means the paired device just woke up / changed
+    /// state. Re-probe the session (debounced, at most every 5 s) so DPI,
+    /// backlight and battery changes show up without waiting for the 20 s
+    /// poll. All state stays confined to `logitechQueue`.
+    private func scheduleLogitechSessionProbe(groupKey: String) {
+        logitechQueue.async { [weak self] in
+            guard let self else { return }
+            self.logitechFastProbeItems[groupKey]?.cancel()
+            let now = CFAbsoluteTimeGetCurrent()
+            if let last = self.lastLogitechFastProbe[groupKey], now - last < 5 { return }
+            let item = DispatchWorkItem { [weak self] in
+                guard let self else { return }
+                self.lastLogitechFastProbe[groupKey] = CFAbsoluteTimeGetCurrent()
+                self.probeLogitechSessions()
+            }
+            self.logitechFastProbeItems[groupKey] = item
+            self.logitechQueue.asyncAfter(deadline: .now() + 1.0, execute: item)
+        }
+    }
+
     private func scheduleLogitechSlowProbe() {
         logitechQueue.asyncAfter(deadline: .now() + 0.5) { [weak self] in
             self?.probeLogitechSessions()
@@ -1014,7 +1050,7 @@ public final class FluxHIDManager: @unchecked Sendable {
                 channelsLock.lock()
                 let channel = logitechChannels[groupKey] ?? HIDPPChannel(groupKey: groupKey)
                 channel.onAnyReport = { [weak self] in
-                    self?.scheduleLogitechProbe(groupKey: groupKey)
+                    self?.scheduleLogitechSessionProbe(groupKey: groupKey)
                 }
                 channel.attachEndpoint(endpoint)
                 logitechChannels[groupKey] = channel
@@ -1369,6 +1405,7 @@ public final class FluxHIDManager: @unchecked Sendable {
                         capabilities: DeviceCapabilities(
                             supportsBattery: info.batteryPercent != nil,
                             supportsDPI: info.kind == .mouse,
+                            supportsPollingRate: info.pollingRate != nil,
                             supportsBrightness: info.brightnessPercent != nil,
                             ledZoneCount: 0
                         ),
@@ -1378,6 +1415,7 @@ public final class FluxHIDManager: @unchecked Sendable {
                         isConnected: true,
                         batteryPercent: info.batteryPercent,
                         batteryStatus: Self.batteryStatus(fromHIDPP: info.batteryStatusCode),
+                        pollingRate: info.pollingRate.flatMap { PollingRate(rawValue: UInt16($0)) },
                         brightnessPercent: info.brightnessPercent,
                         dpiX: info.dpi,
                         dpiY: info.dpi,

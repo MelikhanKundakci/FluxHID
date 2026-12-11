@@ -13,6 +13,7 @@ final class LogitechSession {
         let firmware: String?
         let dpi: Int?
         let brightnessPercent: Int?
+        let pollingRate: Int?
     }
 
     private let channel: HIDPPChannel
@@ -132,7 +133,8 @@ final class LogitechSession {
             batteryStatusCode: battery?.statusCode,
             firmware: nil,
             dpi: kind == .mouse ? deviceDPI(index: index) : nil,
-            brightnessPercent: kind == .keyboard ? deviceBacklight(index: index) : nil
+            brightnessPercent: kind == .keyboard ? deviceBacklight(index: index) : nil,
+            pollingRate: kind == .mouse ? deviceReportRate(index: index) : nil
         )
     }
 
@@ -194,6 +196,31 @@ final class LogitechSession {
             brightnessCache[deviceIndex] = percent
         }
         return ok
+    }
+
+    /// Adjustable report rate (0x8060, fn 1). Returns hertz.
+    private func deviceReportRate(index: UInt8) -> Int? {
+        guard let feature = featureIndex(.reportRate, deviceIndex: index),
+              let response = request(deviceIndex: index, featureIndex: feature, functionID: 1, parameters: [0x00, 0x00, 0x00]),
+              let hz = HIDPPProtocol.reportRateHz(fromMilliseconds: response.parameters.first) else {
+            return nil
+        }
+        return hz
+    }
+
+    func setReportRate(deviceIndex: UInt8, hz: Int) -> Bool {
+        guard let feature = featureIndex(.reportRate, deviceIndex: deviceIndex),
+              let ms = HIDPPProtocol.reportRateMilliseconds(forHz: hz) else { return false }
+        if let listResponse = request(deviceIndex: deviceIndex, featureIndex: feature, functionID: 0, parameters: [0x00, 0x00, 0x00]),
+           !HIDPPProtocol.supportsReportRate(listResponse.parameters.first, milliseconds: ms) {
+            return false
+        }
+        return request(
+            deviceIndex: deviceIndex,
+            featureIndex: feature,
+            functionID: 2,
+            parameters: [ms, 0x00, 0x00]
+        ) != nil
     }
 
     // MARK: - Features

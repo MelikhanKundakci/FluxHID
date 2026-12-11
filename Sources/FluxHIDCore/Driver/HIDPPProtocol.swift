@@ -24,6 +24,7 @@ public enum HIDPPProtocol {
         case batteryStatus = 0x1000
         case adjustableDpi = 0x2201
         case backlight = 0x1982
+        case reportRate = 0x8060
     }
 
     public struct Message: Equatable, Sendable {
@@ -210,6 +211,28 @@ public enum HIDPPProtocol {
             params[11] = config[13]
         }
         return params
+    }
+
+    // MARK: - Report rate (0x8060)
+
+    /// The wire value is the report interval in milliseconds (1…8).
+    /// Returns whole hertz only (1000, 500, 250, 125); fractional matches
+    /// are not representable in `PollingRate`.
+    public static func reportRateHz(fromMilliseconds ms: UInt8?) -> Int? {
+        guard let ms, (1...8).contains(Int(ms)), 1000 % Int(ms) == 0 else { return nil }
+        return 1000 / Int(ms)
+    }
+
+    public static func reportRateMilliseconds(forHz hz: Int) -> UInt8? {
+        guard hz > 0, 1000 % hz == 0 else { return nil }
+        let ms = 1000 / hz
+        return (1...8).contains(ms) ? UInt8(ms) : nil
+    }
+
+    /// Bit `n` of the list names the interval `n + 1` ms.
+    public static func supportsReportRate(_ list: UInt8?, milliseconds: UInt8) -> Bool {
+        guard let list, (1...8).contains(Int(milliseconds)) else { return false }
+        return (list & (1 << (milliseconds - 1))) != 0
     }
 
     // MARK: - Device name decode
