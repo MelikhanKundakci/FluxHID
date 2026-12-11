@@ -223,6 +223,9 @@ public struct DeviceProfile: Codable, Equatable, Identifiable, Sendable {
 
     // Mouse
     public var dpiStages: [DPIStageConfig]
+    /// Per-device stage overrides keyed by `PeripheralState.profileKey`.
+    /// Empty = use the profile's shared stages.
+    public var deviceDPIStages: [String: [DPIStageConfig]]
     public var sniperDPI: Int
     public var preferredPollingRate: PollingRate
     public var angleSnapping: Bool
@@ -253,6 +256,7 @@ public struct DeviceProfile: Codable, Equatable, Identifiable, Sendable {
         case name
         case linkedAppBundleID
         case dpiStages
+        case deviceDPIStages
         case sniperDPI
         case preferredPollingRate
         case angleSnapping
@@ -280,6 +284,7 @@ public struct DeviceProfile: Codable, Equatable, Identifiable, Sendable {
         name: String = "Default",
         linkedAppBundleID: String? = nil,
         dpiStages: [DPIStageConfig] = DPIStageConfig.defaultStages(),
+        deviceDPIStages: [String: [DPIStageConfig]] = [:],
         sniperDPI: Int = 400,
         preferredPollingRate: PollingRate = .hz500,
         angleSnapping: Bool = false,
@@ -305,6 +310,7 @@ public struct DeviceProfile: Codable, Equatable, Identifiable, Sendable {
         self.name = name
         self.linkedAppBundleID = linkedAppBundleID
         self.dpiStages = dpiStages
+        self.deviceDPIStages = deviceDPIStages
         self.sniperDPI = sniperDPI
         self.preferredPollingRate = preferredPollingRate
         self.angleSnapping = angleSnapping
@@ -333,6 +339,7 @@ public struct DeviceProfile: Codable, Equatable, Identifiable, Sendable {
         self.name = try container.decodeIfPresent(String.self, forKey: .name) ?? "Default"
         self.linkedAppBundleID = try container.decodeIfPresent(String.self, forKey: .linkedAppBundleID)
         self.dpiStages = try container.decodeIfPresent([DPIStageConfig].self, forKey: .dpiStages) ?? DPIStageConfig.defaultStages()
+        self.deviceDPIStages = try container.decodeIfPresent([String: [DPIStageConfig]].self, forKey: .deviceDPIStages) ?? [:]
         self.sniperDPI = try container.decodeIfPresent(Int.self, forKey: .sniperDPI) ?? 400
         self.preferredPollingRate = try container.decodeIfPresent(PollingRate.self, forKey: .preferredPollingRate) ?? .hz500
         self.angleSnapping = try container.decodeIfPresent(Bool.self, forKey: .angleSnapping) ?? false
@@ -358,6 +365,17 @@ public struct DeviceProfile: Codable, Equatable, Identifiable, Sendable {
         self.capsLockToEscape = try container.decodeIfPresent(Bool.self, forKey: .capsLockToEscape) ?? false
         self.keyRemaps = try container.decodeIfPresent([KeyRemapRule].self, forKey: .keyRemaps) ?? []
         self.rgb = try container.decodeIfPresent(RGBConfig.self, forKey: .rgb) ?? RGBConfig()
+    }
+
+    /// Stages shown for a device: its own override or the shared profile set.
+    public func dpiStages(forKey key: String) -> [DPIStageConfig] {
+        guard let custom = deviceDPIStages[key], !custom.isEmpty else { return dpiStages }
+        return custom
+    }
+
+    public mutating func setDPIStages(_ stages: [DPIStageConfig], forKey key: String) {
+        guard !stages.isEmpty else { return }
+        deviceDPIStages[key] = stages
     }
 
     public func binding(forMouseButton buttonNumber: Int) -> MouseButtonBinding {
@@ -415,6 +433,16 @@ public struct DeviceProfile: Codable, Equatable, Identifiable, Sendable {
                 s.dpiY = s.linkXY ? s.dpiX : min(18000, max(200, s.dpiY))
                 return s
             }
+        }
+        for key in deviceDPIStages.keys {
+            guard var stages = deviceDPIStages[key], !stages.isEmpty else { continue }
+            stages = stages.map { stage in
+                var s = stage
+                s.dpiX = min(18000, max(200, s.dpiX))
+                s.dpiY = s.linkXY ? s.dpiX : min(18000, max(200, s.dpiY))
+                return s
+            }
+            deviceDPIStages[key] = stages
         }
     }
 

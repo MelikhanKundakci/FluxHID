@@ -24,6 +24,9 @@ final class AppViewModel: ObservableObject {
     // Single writable truth. didSet captures the previous value and routes
     // through commit(old:) (Phase 4c-2): the diff decides which engines
     // actually need a push, instead of the old firehose.
+    /// Menu-bar quick-select target when several DPI-capable mice exist.
+    @Published var selectedDPIMouseID: String?
+
     @Published var settings: AppSettings {
         didSet {
             profileStore.apply(settings)
@@ -143,10 +146,22 @@ final class AppViewModel: ObservableObject {
     var dongles: [PeripheralState] { deviceStore.dongles }
     var primaryMouse: PeripheralState? { deviceStore.primaryMouse }
 
+    var dpiMice: [PeripheralState] {
+        deviceStore.mice.filter { $0.capabilities.supportsDPI }
+    }
+
+    /// Mouse targeted by the menu-bar quick select.
+    var selectedDPIMouse: PeripheralState? {
+        if let id = selectedDPIMouseID, let found = dpiMice.first(where: { $0.id == id }) {
+            return found
+        }
+        return dpiMice.first
+    }
+
     /// First mouse that actually exposes DPI controls (menu-bar quick select,
-    /// sniper). Prefers the Bragi mouse when several mice are present.
+    /// sniper). Kept for callers that do not need an explicit selection.
     var dpiCapableMouse: PeripheralState? {
-        deviceStore.mice.first { $0.capabilities.supportsDPI }
+        selectedDPIMouse
     }
     var primaryKeyboard: PeripheralState? { deviceStore.primaryKeyboard }
     var controllableDevices: [PeripheralState] { deviceStore.controllableDevices }
@@ -443,8 +458,7 @@ final class AppViewModel: ObservableObject {
     /// (a CGEventTap cannot tell which physical mouse fired the button).
     private func applyDPIStageAction(_ action: MouseButtonAction) {
         let targets = mice.filter { $0.isConnected && $0.capabilities.supportsDPI }
-        let stages = activeProfile.dpiStages.map(\.dpiX)
-        guard !targets.isEmpty, !stages.isEmpty else { return }
+        guard !targets.isEmpty else { return }
         let direction: DPIStepDirection
         switch action {
         case .dpiUp: direction = .up
@@ -454,6 +468,7 @@ final class AppViewModel: ObservableObject {
         }
 
         for mouse in targets {
+            let stages = dpiStages(for: mouse).map(\.dpiX)
             guard let next = DPIStepper.next(current: mouse.dpiX, stages: stages, direction: direction) else {
                 continue
             }
@@ -468,7 +483,7 @@ final class AppViewModel: ObservableObject {
         let targets = mice.filter { $0.isConnected && $0.capabilities.supportsDPI }
         if active {
             for mouse in targets where preSniperDPIs[mouse.id] == nil {
-                preSniperDPIs[mouse.id] = mouse.dpiX ?? activeProfile.dpiStages.first?.dpiX ?? 1600
+                preSniperDPIs[mouse.id] = mouse.dpiX ?? dpiStages(for: mouse).first?.dpiX ?? 1600
             }
             for mouse in targets {
                 hidManager.setDPI(device: mouse, dpiX: activeProfile.sniperDPI)
@@ -616,9 +631,32 @@ final class AppViewModel: ObservableObject {
         hidManager.setDPI(device: device, dpiX: dpiX, dpiY: dpiY)
     }
 
+    /// DPI stages for a specific device (own override or the profile set).
+    func dpiStages(for device: PeripheralState) -> [DPIStageConfig] {
+        activeProfile.dpiStages(forKey: device.profileKey)
+    }
+
+    func updateDPIStage(for device: PeripheralState, index: Int, _ edit: (inout DPIStageConfig) -> Void) {
+        var stages = dpiStages(for: device)
+        guard stages.indices.contains(index) else { return }
+        edit(&stages[index])
+        mutateActiveProfile { $0.setDPIStages(stages, forKey: device.profileKey) }
+    }
+
+    /// Index of the stage matching the live DPI; used for highlighting.
+    func currentStageIndex(for device: PeripheralState) -> Int? {
+        let stages = dpiStages(for: device)
+        if let stage = device.activeDpiStage, stages.indices.contains(Int(stage)) {
+            return Int(stage)
+        }
+        guard let dpi = device.dpiX else { return nil }
+        return stages.firstIndex { $0.dpiX == dpi }
+    }
+
     func selectDPIStage(index: Int, for device: PeripheralState) {
-        guard index >= 0 && index < activeProfile.dpiStages.count else { return }
-        let stage = activeProfile.dpiStages[index]
+        let stages = dpiStages(for: device)
+        guard stages.indices.contains(index) else { return }
+        let stage = stages[index]
         // Apply the concrete DPI as well: some devices ignore "select stage"
         // (HID++ has no onboard stage list) and Logitech only exposes setDPI.
         hidManager.setDPI(device: device, dpiX: stage.dpiX)
@@ -812,6 +850,7 @@ final class AppViewModel: ObservableObject {
             name: "\(profile.name) \(tr("log.profileCopySuffix"))",
             linkedAppBundleID: nil,
             dpiStages: profile.dpiStages.map { DPIStageConfig(name: $0.name, dpiX: $0.dpiX, dpiY: $0.dpiY, linkXY: $0.linkXY, colorHex: $0.colorHex) },
+            deviceDPIStages: profile.deviceDPIStages,
             sniperDPI: profile.sniperDPI,
             preferredPollingRate: profile.preferredPollingRate,
             angleSnapping: profile.angleSnapping,
@@ -880,6 +919,7 @@ final class AppViewModel: ObservableObject {
                 name: imported.name,
                 linkedAppBundleID: imported.linkedAppBundleID,
                 dpiStages: imported.dpiStages,
+                deviceDPIStages: imported.deviceDPIStages,
                 sniperDPI: imported.sniperDPI,
                 preferredPollingRate: imported.preferredPollingRate,
                 angleSnapping: imported.angleSnapping,
@@ -1026,7 +1066,7 @@ final class AppViewModel: ObservableObject {
     private func pushDesiredHardware(_ profile: DeviceProfile, force: Bool = false) {
         pendingHardwareProfile = profile
         guard let mouse = primaryMouse else { return }
-        if let firstStage = profile.dpiStages.first {
+        if let firstStage = profile.dpiStages(forKey: mouse.profileKey).first {
             hidManager.setDPIStage(device: mouse, stageIndex: 0, stage: firstStage)
         }
         hidManager.setPollingRate(device: mouse, rate: profile.preferredPollingRate)

@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Multi-device UX
+- Menu-bar DPI quick select has a device picker when several DPI-capable
+  mice are connected.
+- DPI stages are stored per device (keyed by serial/child index) with the
+  profile stages as fallback; stage highlighting follows the live DPI.
+- Lighting hides the RGB controls when no RGB-capable device is active and
+  explains that many devices offer no RGB over Bluetooth (Corsair gate).
+
 ### Logitech HID++ support (Bolt, Unifying, Bluetooth)
 - Device discovery with names and battery; DPI read/write with
   device-reported limits; DPI up/down/cycle button actions and Sniper DPI;

@@ -19,12 +19,18 @@ struct LightingView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                previewCard
-                controlsCard
+                if viewModel.rgbDevices.isEmpty {
+                    noRGBDevicesCard
+                } else {
+                    previewCard
+                    controlsCard
+                }
                 if !whiteBacklightKeyboards.isEmpty {
                     keyboardBacklightCard
                 }
-                devicesCard
+                if !viewModel.rgbDevices.isEmpty {
+                    devicesCard
+                }
             }
             .padding(24)
         }
@@ -32,6 +38,17 @@ struct LightingView: View {
         .onAppear {
             primaryColor = ColorHexHelper.color(from: viewModel.activeProfile.rgb.primaryColorHex)
             secondaryColor = ColorHexHelper.color(from: viewModel.activeProfile.rgb.secondaryColorHex)
+        }
+    }
+
+    private var noRGBDevicesCard: some View {
+        FluxCard(title: viewModel.tr("rgb.devices"), symbol: "lightbulb.slash.fill") {
+            Text(viewModel.tr("rgb.noDevices"))
+                .foregroundStyle(.secondary)
+            Text(viewModel.tr("rgb.noDevicesHint"))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 

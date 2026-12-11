@@ -75,7 +75,7 @@ struct MenuBarView: View {
 
             Divider()
 
-            if let mouse = viewModel.dpiCapableMouse {
+            if let mouse = viewModel.selectedDPIMouse {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {
                         Text(viewModel.tr("menubar.dpiQuick"))
@@ -89,13 +89,27 @@ struct MenuBarView: View {
                         }
                     }
 
+                    if viewModel.dpiMice.count > 1 {
+                        Picker("", selection: Binding(
+                            get: { mouse.id },
+                            set: { viewModel.selectedDPIMouseID = $0 }
+                        )) {
+                            ForEach(viewModel.dpiMice) { candidate in
+                                Text("\(candidate.name) (\(candidate.pidHex))").tag(candidate.id)
+                            }
+                        }
+                        .labelsHidden()
+                        .pickerStyle(.menu)
+                        .controlSize(.mini)
+                    }
+
                     HStack(spacing: 5) {
-                        ForEach(Array(viewModel.activeProfile.dpiStages.enumerated()), id: \.element.id) { idx, stage in
+                        ForEach(Array(viewModel.dpiStages(for: mouse).enumerated()), id: \.element.id) { idx, stage in
                             Button("\(stage.dpiX)") {
                                 viewModel.selectDPIStage(index: idx, for: mouse)
                             }
                             .buttonStyle(.bordered)
-                            .tint(mouse.activeDpiStage == idx ? .accentColor : .secondary)
+                            .tint(viewModel.currentStageIndex(for: mouse) == idx ? .accentColor : .secondary)
                             .controlSize(.mini)
                             .frame(maxWidth: .infinity)
                         }

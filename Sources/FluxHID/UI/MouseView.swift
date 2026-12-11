@@ -15,7 +15,8 @@ struct MouseView: View {
     }
 
     private var clampedStageIndex: Int {
-        min(max(0, selectedStageIndex), max(0, viewModel.activeProfile.dpiStages.count - 1))
+        guard let mouse = selectedMouse else { return 0 }
+        return min(max(0, selectedStageIndex), max(0, viewModel.dpiStages(for: mouse).count - 1))
     }
 
     var body: some View {
@@ -29,14 +30,17 @@ struct MouseView: View {
         }
         .navigationTitle(viewModel.tr("tab.mouse"))
         .onAppear {
-            if let stage = selectedMouse?.activeDpiStage,
-               stage >= 0 && stage < viewModel.activeProfile.dpiStages.count {
+            if let mouse = selectedMouse, let stage = viewModel.currentStageIndex(for: mouse) {
                 selectedStageIndex = stage
             }
         }
-        .onChange(of: selectedMouse?.activeDpiStage) { _, newStage in
-            if let stage = newStage,
-               stage >= 0 && stage < viewModel.activeProfile.dpiStages.count {
+        .onChange(of: selectedMouse?.activeDpiStage) { _, _ in
+            if let mouse = selectedMouse, let stage = viewModel.currentStageIndex(for: mouse) {
+                selectedStageIndex = stage
+            }
+        }
+        .onChange(of: selectedMouse?.dpiX) { _, _ in
+            if let mouse = selectedMouse, let stage = viewModel.currentStageIndex(for: mouse) {
                 selectedStageIndex = stage
             }
         }
@@ -80,7 +84,7 @@ struct MouseView: View {
                     }
 
                     if mouse.capabilities.supportsDPI || mouse.capabilities.supportsPollingRate || mouse.capabilities.supportsAngleSnapping {
-                        if mouse.capabilities.supportsDPI && !viewModel.activeProfile.dpiStages.isEmpty {
+                        if mouse.capabilities.supportsDPI && !viewModel.dpiStages(for: mouse).isEmpty {
                             dpiStagesEditor(mouse: mouse)
                         }
 
@@ -122,8 +126,9 @@ struct MouseView: View {
     }
 
     private func dpiStagesEditor(mouse: PeripheralState) -> some View {
-        let idx = clampedStageIndex
-        let stage = viewModel.activeProfile.dpiStages[idx]
+        let stages = viewModel.dpiStages(for: mouse)
+        let idx = min(max(0, selectedStageIndex), max(0, stages.count - 1))
+        let stage = stages[idx]
 
         return VStack(alignment: .leading, spacing: 12) {
             Text(viewModel.tr("mouse.dpiStages"))
@@ -132,7 +137,7 @@ struct MouseView: View {
 
             // 5 clean selectable stage pills
             HStack(spacing: 8) {
-                ForEach(Array(viewModel.activeProfile.dpiStages.enumerated()), id: \.element.id) { stageIdx, st in
+                ForEach(Array(stages.enumerated()), id: \.element.id) { stageIdx, st in
                     Button {
                         selectedStageIndex = stageIdx
                         viewModel.selectDPIStage(index: stageIdx, for: mouse)
@@ -155,17 +160,20 @@ struct MouseView: View {
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
                     Toggle(viewModel.tr("mouse.linkXY"), isOn: Binding(
-                        get: { viewModel.activeProfile.dpiStages[idx].linkXY },
+                        get: { stage.linkXY },
                         set: { value in
-                            viewModel.mutateActiveProfile { $0.dpiStages[idx].linkXY = value }
+                            viewModel.updateDPIStage(for: mouse, index: idx) { $0.linkXY = value }
                             linkLiveXY = value
                         }
                     ))
                     Spacer()
                     Button(viewModel.tr("mouse.applyDPI")) {
-                        let st = viewModel.activeProfile.dpiStages[idx]
                         viewModel.selectDPIStage(index: idx, for: mouse)
-                        viewModel.setDPI(dpiX: st.dpiX, dpiY: st.linkXY ? st.dpiX : st.dpiY, for: mouse)
+                        viewModel.setDPI(
+                            dpiX: stage.dpiX,
+                            dpiY: stage.linkXY ? stage.dpiX : stage.dpiY,
+                            for: mouse
+                        )
                     }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.small)
@@ -177,15 +185,15 @@ struct MouseView: View {
                         .frame(width: 95, alignment: .leading)
                     Slider(
                         value: Binding(
-                            get: { Double(viewModel.activeProfile.dpiStages[idx].dpiX) },
+                            get: { Double(stage.dpiX) },
                             set: { val in
                                 let minDPI = Double(mouse.dpiMin ?? 200)
                                 let maxDPI = Double(mouse.dpiMax ?? 18000)
                                 let value = Int(min(maxDPI, max(minDPI, val)))
-                                viewModel.mutateActiveProfile { profile in
-                                    profile.dpiStages[idx].dpiX = value
-                                    if profile.dpiStages[idx].linkXY {
-                                        profile.dpiStages[idx].dpiY = value
+                                viewModel.updateDPIStage(for: mouse, index: idx) { updated in
+                                    updated.dpiX = value
+                                    if updated.linkXY {
+                                        updated.dpiY = value
                                     }
                                 }
                             }
@@ -202,13 +210,13 @@ struct MouseView: View {
                             .frame(width: 95, alignment: .leading)
                         Slider(
                             value: Binding(
-                                get: { Double(viewModel.activeProfile.dpiStages[idx].dpiY) },
+                                get: { Double(stage.dpiY) },
                                 set: { value in
-                                let minDPI = Double(mouse.dpiMin ?? 200)
-                                let maxDPI = Double(mouse.dpiMax ?? 18000)
-                                let clamped = Int(min(maxDPI, max(minDPI, value)))
-                                viewModel.mutateActiveProfile { $0.dpiStages[idx].dpiY = clamped }
-                            }
+                                    let minDPI = Double(mouse.dpiMin ?? 200)
+                                    let maxDPI = Double(mouse.dpiMax ?? 18000)
+                                    let clamped = Int(min(maxDPI, max(minDPI, value)))
+                                    viewModel.updateDPIStage(for: mouse, index: idx) { $0.dpiY = clamped }
+                                }
                             ),
                             in: Double(mouse.dpiMin ?? 200)...Double(mouse.dpiMax ?? 18000),
                             step: 50

@@ -468,6 +468,17 @@ public struct PeripheralState: Identifiable, Equatable, Sendable {
         self.lastSeen = lastSeen
     }
 
+    /// Stable identity for per-device settings: prefer the serial number,
+    /// fall back to the runtime device id.
+    public var profileKey: String {
+        if let serialNumber, !serialNumber.isEmpty {
+            // Receiver children share the receiver's serial and VID/PID;
+            // the HID++ child index keeps mouse and keyboard apart.
+            return "\(vid):\(pid):\(serialNumber):\(childId)"
+        }
+        return id
+    }
+
     public var pidHex: String {
         String(format: "0x%04X", pid)
     }

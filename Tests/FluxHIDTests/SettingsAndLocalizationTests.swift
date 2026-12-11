@@ -126,4 +126,44 @@ final class SettingsAndLocalizationTests: XCTestCase {
         let iconOnly = MenuBarBatteryDisplay.formatLabel(mode: .iconOnly, selectedIDs: [], devices: [mouse, kb, dongle])
         XCTAssertNil(iconOnly)
     }
+    func testPerDeviceDPIStagesFallbackAndOverride() {
+        var profile = DeviceProfile(name: "Multi")
+        let shared = profile.dpiStages
+        XCTAssertEqual(profile.dpiStages(forKey: "unknown"), shared)
+
+        var custom = shared
+        custom[0].dpiX = 5000
+        custom[0].dpiY = 5000
+        profile.setDPIStages(custom, forKey: "device-a")
+
+        XCTAssertEqual(profile.dpiStages(forKey: "device-a")[0].dpiX, 5000)
+        XCTAssertEqual(profile.dpiStages(forKey: "device-b"), shared)
+    }
+
+    func testPerDeviceDPIStagesSurviveCodableRoundTrip() throws {
+        var profile = DeviceProfile(name: "Multi")
+        var custom = profile.dpiStages
+        custom[2].dpiX = 2400
+        custom[2].dpiY = 2400
+        profile.setDPIStages(custom, forKey: "device-a")
+
+        let data = try JSONEncoder().encode(profile)
+        let decoded = try JSONDecoder().decode(DeviceProfile.self, from: data)
+        XCTAssertEqual(decoded.deviceDPIStages, profile.deviceDPIStages)
+        XCTAssertEqual(decoded.dpiStages(forKey: "device-a")[2].dpiX, 2400)
+    }
+
+    func testSanitizeClampsPerDeviceStages() {
+        var profile = DeviceProfile(name: "Multi")
+        var custom = profile.dpiStages
+        custom[0].dpiX = 99_999
+        custom[0].linkXY = false
+        custom[0].dpiY = 1
+        profile.setDPIStages(custom, forKey: "device-a")
+        profile.sanitize()
+
+        XCTAssertEqual(profile.dpiStages(forKey: "device-a")[0].dpiX, 18_000)
+        XCTAssertEqual(profile.dpiStages(forKey: "device-a")[0].dpiY, 200)
+    }
+
 }
