@@ -81,7 +81,8 @@ final class HIDPPChannel {
             softwareID: softwareID,
             parameters: parameters
         )
-        let status = endpoint.sendOutputReport(Array(packet.dropFirst()), reportID: CFIndex(packet[0]))
+        // Receivers require the report ID *inside* the data buffer (7/20 B).
+        let status = endpoint.sendOutputReport(packet, reportID: CFIndex(packet[0]))
         guard status == kIOReturnSuccess else {
             clearPending()
             return nil

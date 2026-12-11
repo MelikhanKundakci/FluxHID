@@ -148,14 +148,59 @@ final class AppViewModel: ObservableObject {
     var batteryDevices: [PeripheralState] { deviceStore.batteryDevices }
 
     /// App logo for the menu bar (falls back to the status symbol when the
-    /// icon is unavailable, e.g. `swift run` without a bundle).
+    /// icon is unavailable, e.g. `swift run` without a bundle). The icon is
+    /// cropped to its opaque bounds so no white/transparent margin shows.
     var menuBarIcon: NSImage? {
-        guard let icon = NSImage(named: NSImage.applicationIconName)?.copy() as? NSImage else {
-            return nil
+        guard let base = NSImage(named: NSImage.applicationIconName) else { return nil }
+        let trimmed = Self.trimmedIcon(base) ?? base
+        trimmed.size = NSSize(width: 18, height: 18)
+        trimmed.isTemplate = false
+        return trimmed
+    }
+
+    private static func trimmedIcon(_ image: NSImage) -> NSImage? {
+        guard let tiff = image.tiffRepresentation,
+              let rep = NSBitmapImageRep(data: tiff),
+              let cg = rep.cgImage else { return nil }
+        let width = cg.width
+        let height = cg.height
+        guard width > 0, height > 0 else { return nil }
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        let drawn: Bool = pixels.withUnsafeMutableBytes { buffer in
+            guard let context = CGContext(
+                data: buffer.baseAddress,
+                width: width,
+                height: height,
+                bitsPerComponent: 8,
+                bytesPerRow: width * 4,
+                space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ) else { return false }
+            context.draw(cg, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return true
         }
-        icon.size = NSSize(width: 18, height: 18)
-        icon.isTemplate = false
-        return icon
+        guard drawn else { return nil }
+
+        var minX = width, minY = height, maxX = -1, maxY = -1
+        for y in 0..<height {
+            for x in 0..<width {
+                if pixels[(y * width + x) * 4 + 3] > 8 {
+                    minX = min(minX, x); maxX = max(maxX, x)
+                    minY = min(minY, y); maxY = max(maxY, y)
+                }
+            }
+        }
+        guard maxX >= minX, maxY >= minY else { return nil }
+
+        let inset: CGFloat = 1
+        let rect = CGRect(
+            x: max(0, CGFloat(minX) - inset),
+            y: max(0, CGFloat(minY) - inset),
+            width: min(CGFloat(width), CGFloat(maxX - minX + 1) + inset * 2),
+            height: min(CGFloat(height), CGFloat(maxY - minY + 1) + inset * 2)
+        )
+        guard let cropped = cg.cropping(to: rect) else { return nil }
+        return NSImage(cgImage: cropped, size: NSSize(width: rect.width, height: rect.height))
     }
 
     var menuBarSymbol: String {

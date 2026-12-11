@@ -231,8 +231,12 @@ struct OverviewView: View {
                         Text(viewModel.tr("overview.battery"))
                             .foregroundStyle(.secondary)
                         HStack(spacing: 6) {
-                            Text("\(bat)% (\(device.batteryStatus.displayName(in: viewModel.settings.language)))")
-                                .fontWeight(.semibold)
+                            Text(
+                                device.batteryStatus == .unknown
+                                    ? "\(bat)%"
+                                    : "\(bat)% (\(device.batteryStatus.displayName(in: viewModel.settings.language)))"
+                            )
+                            .fontWeight(.semibold)
                             if device.batteryStatus == .charging {
                                 Image(systemName: "bolt.fill")
                                     .foregroundStyle(.green)

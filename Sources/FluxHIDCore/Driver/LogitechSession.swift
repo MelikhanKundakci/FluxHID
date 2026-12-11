@@ -70,7 +70,7 @@ final class LogitechSession {
         ) != nil
     }
 
-    private var fullScanTimeout: TimeInterval { 0.12 }
+    private var fullScanTimeout: TimeInterval { 0.3 }
 
     private func deviceInfo(index: UInt8) -> DeviceInfo? {
         let name = deviceName(index: index)
