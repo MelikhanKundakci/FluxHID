@@ -44,15 +44,23 @@ Vendor suites on macOS are often heavy, leak memory, flood the HID queue, lose w
 
 ## Screenshots
 
-| Mouse & per-device bindings | Lighting |
+| Dashboard overview | Mouse, DPI & per-device bindings |
 | --- | --- |
-| ![Mouse](docs/screenshots/mouse.png) | ![Lighting](docs/screenshots/lighting.png) |
+| ![Overview](docs/screenshots/overview.png) | ![Mouse](docs/screenshots/mouse.png) |
 
-| Keyboard & anti-chatter | Menu bar panel |
+| Keyboard — Anti-Chatter | Keyboard — Hardware & Remaps |
 | --- | --- |
-| ![Keyboard](docs/screenshots/keyboard.png) | ![Menu bar](docs/screenshots/menubar.png) |
+| ![Anti-chatter](docs/screenshots/keyboard-anti-chatter.png) | ![Hardware & remaps](docs/screenshots/keyboard-hardware.png) |
 
-More: [Profiles](docs/screenshots/profiles.png) · [Diagnostics](docs/screenshots/diagnostics.png) · [About](docs/screenshots/about.png)
+| Keyboard — Macro Studio | Lighting (RGB) |
+| --- | --- |
+| ![Macro studio](docs/screenshots/keyboard-macros.png) | ![Lighting](docs/screenshots/lighting.png) |
+
+| Menu bar panel | Profiles |
+| --- | --- |
+| ![Menu bar](docs/screenshots/menubar.png) | ![Profiles](docs/screenshots/profiles.png) |
+
+More: [Diagnostics](docs/screenshots/diagnostics.png) · [About](docs/screenshots/about.png)
 
 ## Supported hardware
 
