@@ -12,7 +12,7 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Run Unit Tests
         run: swift test
@@ -25,7 +25,7 @@ jobs:
           ./scripts/build-dmg.sh
 
       - name: Upload Release Artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: FluxHID-macOS-Universal
           path: |

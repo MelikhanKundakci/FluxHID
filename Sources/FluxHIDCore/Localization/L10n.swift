@@ -370,7 +370,22 @@ public enum L10n {
         "log.profileActivated": "Profile activated",
         "log.lowBattery": "Low battery: %d%%",
         "log.lowBatteryBody": "%@: %d%% battery remaining",
-        "log.profileCopySuffix": "Copy"
+        "log.profileCopySuffix": "Copy",
+
+        // Update check (GitHub releases)
+        "update.available": "FluxHID %@ is available",
+        "update.install": "Update now",
+        "update.openPage": "Details",
+        "update.dismiss": "Later",
+        "update.checking": "Checking for updates…",
+        "update.upToDate": "FluxHID is up to date",
+        "update.checkNow": "Check for updates",
+        "update.parseFailed": "Could not read the latest release",
+        "update.noZipAsset": "No downloadable update found",
+        "update.checksumMismatch": "Downloaded update failed its checksum check",
+        "update.notBundled": "Update install requires the bundled app",
+        "update.unzipFailed": "Could not unpack the update",
+        "update.appNotFound": "Update archive did not contain FluxHID.app"
     ]
 
     private static let de: [String: String] = [
@@ -644,6 +659,21 @@ public enum L10n {
         "log.profileActivated": "Profil aktiviert",
         "log.lowBattery": "Niedriger Akku: %d%%",
         "log.lowBatteryBody": "%@: noch %d%% Akku",
-        "log.profileCopySuffix": "Kopie"
+        "log.profileCopySuffix": "Kopie",
+
+        // Update check (GitHub releases)
+        "update.available": "FluxHID %@ ist verfügbar",
+        "update.install": "Jetzt aktualisieren",
+        "update.openPage": "Details",
+        "update.dismiss": "Später",
+        "update.checking": "Suche nach Updates…",
+        "update.upToDate": "FluxHID ist aktuell",
+        "update.checkNow": "Nach Updates suchen",
+        "update.parseFailed": "Konnte die neueste Version nicht lesen",
+        "update.noZipAsset": "Kein herunterladbares Update gefunden",
+        "update.checksumMismatch": "Update-Prüfsumme stimmt nicht überein",
+        "update.notBundled": "Update erfordert die gebündelte App",
+        "update.unzipFailed": "Update konnte nicht entpackt werden",
+        "update.appNotFound": "Update-Archiv enthält keine FluxHID.app"
     ]
 }

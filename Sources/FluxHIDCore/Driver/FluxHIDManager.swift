@@ -843,7 +843,15 @@ public final class FluxHIDManager: @unchecked Sendable {
 
         let claimingDriver = registry.driver(forVendorID: desc.vendorID, productID: desc.productID, usagePage: desc.primaryUsagePage)
         let claimsControl = claimingDriver?.claimsControlEndpoint(usagePage: desc.primaryUsagePage, usage: desc.primaryUsage) ?? false
-        guard claimsControl else {
+        // Best-effort Bluetooth (Phase 6): Corsair Bragi devices paired over
+        // Bluetooth often expose no 0xFF42 *control* claim via the registry
+        // path above, so they only landed in the passive list (kind known,
+        // battery/DPI never probed). If VID+page say Corsair Bragi, open and
+        // probe directly like wired/dongle — battery then shows if the
+        // device answers. Failure falls back to passive (see below).
+        let isCorsairBragiBluetoothCandidate =
+            desc.vendorID == corsairVendorID && desc.primaryUsagePage == bragiUsagePage
+        guard claimsControl || isCorsairBragiBluetoothCandidate else {
             let isPassiveRelevant = legacyNXPUsagePages.contains(desc.primaryUsagePage)
                 || (desc.primaryUsagePage == 0x01 && (desc.primaryUsage == 2 || desc.primaryUsage == 6))
                 || claimingDriver != nil
@@ -871,6 +879,17 @@ public final class FluxHIDManager: @unchecked Sendable {
                 kind: .timeout,
                 detail: trLog("log.openFailed", openResult)
             )
+            // Best-effort fallback: keep the device visible passively
+            // instead of dropping it (Bluetooth claim rejected by macOS).
+            channelsLock.lock()
+            if passiveDescriptors[groupKey] == nil {
+                passiveDescriptors[groupKey] = desc
+            }
+            deviceToGroupKey[ptr] = (groupKey, false)
+            channelsLock.unlock()
+            workQueue.async { [weak self] in
+                self?.probeAllChannels(fullMetadata: false)
+            }
             return
         }
 

@@ -88,7 +88,27 @@ goal is *isolated and justified*, not zero. Phase 5b burns the list down
 and flips `FluxHIDCore` to `.v6` via `swiftSettings`; the app target stays
 on `.v5` until needed.
 
-## 5. What "done" looks like for later phases
+## 5. Bluetooth notes (Phase 6)
+
+- **Corsair Bragi via Bluetooth (best-effort since the 2026-12 add-on):**
+  paired devices may not receive a registry control claim, so they used to
+  land in the passive list (kind known, battery/DPI never probed — the
+  observed "no battery via Bluetooth"). `handleDeviceMatched` now also
+  opens Corsair VID + `0xFF42` endpoints directly and probes them like
+  wired/dongle; open-failure falls back to passive. **Not live-verified**
+  until tested with real Corsair hardware over Bluetooth (MX matrix below).
+- **Logitech:** Bolt/Unifying (receiver multiplex, `deviceIndex`,
+  HID++ feature discovery) vs. direct Bluetooth (single gepaired HID
+  device, no multiplex) are separate transports — verify separately.
+  MX Master 3S / MX Keys USB-C is charge-only (no wired HID++).
+- **Razer:** no wireless hardware available — never mark BT cells as
+  verified; fake/fixture path only until a device exists.
+
+Hardware test matrix (fill per device × transport Wired/Dongle/Bluetooth):
+see Phase 6 in the project plan; record VID/PID/pages/report sizes via
+`fluxhid-probe` + Diagnostics dump before claiming support.
+
+## 6. What "done" looks like for later phases
 
 - Phase 3 (fakes) makes sections 1–3 testable: `FakeHIDChannel` replays
   notifications mid-exchange, disconnects, timeouts and reentrancy.

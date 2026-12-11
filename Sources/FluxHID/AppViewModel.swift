@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import FluxHIDCore
 import Foundation
 import ServiceManagement
@@ -52,6 +53,10 @@ final class AppViewModel: ObservableObject {
     @Published var testTypingText: String = ""
     @Published var statusBannerMessage: String?
 
+    /// Update check (auto at launch + hourly). Owned here so views badge it.
+    let updateService = UpdateService()
+    @Published private(set) var availableUpdateVersion: String?
+
     private let settingsStore = SettingsStore()
     private let hidManager = FluxHIDManager()
     private let inputInterceptor: InputInterceptor
@@ -65,6 +70,7 @@ final class AppViewModel: ObservableObject {
     private var lastAppliedMouseAccel: Bool?
     private var lastAppliedMouseSens: Double?
     private var isCheckingICUE = false
+    private var updateCancellables = Set<AnyCancellable>()
 
     init() {
         let loaded = settingsStore.load()
@@ -77,6 +83,12 @@ final class AppViewModel: ObservableObject {
 
         setupCallbacks()
         startServices()
+        updateService.checkNow(reason: "launch")
+        updateService.$availableUpdate
+            .sink { [weak self] info in
+                self?.availableUpdateVersion = info?.version
+            }
+            .store(in: &updateCancellables)
     }
 
     // MARK: - Localization Helpers

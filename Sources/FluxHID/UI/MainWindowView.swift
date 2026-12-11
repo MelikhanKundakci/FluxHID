@@ -47,6 +47,32 @@ struct MainWindowView: View {
             .navigationSplitViewColumnWidth(min: 205, ideal: 225, max: 250)
             .safeAreaInset(edge: .bottom) {
                 VStack(alignment: .leading, spacing: 10) {
+                    if let version = viewModel.availableUpdateVersion {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(viewModel.tr("update.available", version))
+                                .font(.caption.weight(.semibold))
+                            HStack(spacing: 6) {
+                                Button(viewModel.tr("update.install")) {
+                                    viewModel.updateService.installAvailableUpdate()
+                                }
+                                .controlSize(.small)
+                                .disabled(viewModel.updateService.isInstalling)
+                                Button(viewModel.tr("update.openPage")) {
+                                    viewModel.updateService.openReleasePage()
+                                }
+                                .controlSize(.small)
+                            }
+                            Button(viewModel.tr("update.dismiss")) {
+                                viewModel.updateService.dismiss()
+                            }
+                            .controlSize(.mini)
+                            .buttonStyle(.plain)
+                            .foregroundStyle(.secondary)
+                        }
+                        .padding(8)
+                        .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 8))
+                    }
+
                     Divider()
 
                     VStack(alignment: .leading, spacing: 4) {
