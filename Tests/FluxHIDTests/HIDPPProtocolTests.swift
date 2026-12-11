@@ -244,5 +244,60 @@ final class HIDPPProtocolTests: XCTestCase {
         XCTAssertNil(HIDPPProtocol.parseFeatureSetEntry(message))
     }
 
+    // MARK: - SmartShift / device info / extended report rate
+
+    func testSmartShiftEnhancedStatus() {
+        let message = HIDPPProtocol.Message(
+            deviceIndex: 1, featureIndex: 0x09, functionID: 1, softwareID: 2,
+            parameters: [2, 16, 40]
+        )
+        let status = HIDPPProtocol.parseSmartShiftEnhancedStatus(message)
+        XCTAssertEqual(status?.mode, 2)
+        XCTAssertEqual(status?.threshold, 16)
+        XCTAssertEqual(status?.torque, 40)
+        XCTAssertEqual(status?.supportsTorque, true)
+    }
+
+    func testLegacySmartShiftStatusHasNoTorque() {
+        let message = HIDPPProtocol.Message(
+            deviceIndex: 1, featureIndex: 0x09, functionID: 0, softwareID: 2,
+            parameters: [1, 20, 20]
+        )
+        let status = HIDPPProtocol.parseSmartShiftStatus(message)
+        XCTAssertEqual(status?.mode, 1)
+        XCTAssertEqual(status?.threshold, 20)
+        XCTAssertNil(status?.torque)
+        XCTAssertEqual(status?.supportsTorque, false)
+    }
+
+    func testDeviceIdentityAndFirmwareParsing() {
+        var info = [UInt8](repeating: 0, count: 16)
+        info[0] = 2 // entity count
+        info[7] = 0xC5; info[8] = 0x48 // model 0xC548
+        let identity = HIDPPProtocol.parseDeviceIdentity(
+            HIDPPProtocol.Message(deviceIndex: 1, featureIndex: 0x05, functionID: 0, softwareID: 1, parameters: info)
+        )
+        XCTAssertEqual(identity?.entityCount, 2)
+        XCTAssertEqual(identity?.modelID, "0xC548")
+
+        let firmware = HIDPPProtocol.parseFirmwareEntity(
+            HIDPPProtocol.Message(
+                deviceIndex: 1, featureIndex: 0x05, functionID: 1, softwareID: 1,
+                parameters: [0x00] + Array("MPM".utf8) + [0x01, 0x12, 0x00, 0x07, 0, 0]
+            )
+        )
+        XCTAssertEqual(firmware, "MPM1.12.7")
+    }
+
+    func testExtendedReportRateMasks() {
+        XCTAssertEqual(
+            HIDPPProtocol.extendedReportRateHz(fromMaskByte: 0b0000_1111),
+            [125, 250, 500, 1000]
+        )
+        XCTAssertEqual(HIDPPProtocol.extendedReportRateDiscriminant(forHz: 2000), 4)
+        XCTAssertEqual(HIDPPProtocol.extendedReportRateHz(fromDiscriminant: 3), 1000)
+        XCTAssertNil(HIDPPProtocol.extendedReportRateHz(fromDiscriminant: 9))
+    }
+
 }
 

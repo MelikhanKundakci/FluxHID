@@ -70,6 +70,8 @@ public struct DeviceCapabilities: Equatable, Sendable {
     public var supportsRGB: Bool
     public var supportsSubdevices: Bool
     public var supportsSleepTimer: Bool
+    public var supportsSmartShift: Bool
+    public var supportsTunableTorque: Bool
     public var ledZoneCount: Int
 
     public init(
@@ -82,6 +84,8 @@ public struct DeviceCapabilities: Equatable, Sendable {
         supportsRGB: Bool = false,
         supportsSubdevices: Bool = false,
         supportsSleepTimer: Bool = false,
+        supportsSmartShift: Bool = false,
+        supportsTunableTorque: Bool = false,
         ledZoneCount: Int = 16
     ) {
         self.supportsBattery = supportsBattery
@@ -93,6 +97,8 @@ public struct DeviceCapabilities: Equatable, Sendable {
         self.supportsRGB = supportsRGB
         self.supportsSubdevices = supportsSubdevices
         self.supportsSleepTimer = supportsSleepTimer
+        self.supportsSmartShift = supportsSmartShift
+        self.supportsTunableTorque = supportsTunableTorque
         self.ledZoneCount = ledZoneCount
     }
 }
@@ -326,6 +332,16 @@ public enum BatteryStatus: Int, Codable, Sendable, Equatable {
     }
 }
 
+/// Logitech SmartShift wheel mode (`0x2110`/`0x2111`).
+public enum SmartShiftMode: Int, Codable, Sendable, CaseIterable {
+    case freespin = 1
+    case ratchet = 2
+
+    public func displayName(in language: AppLanguage = .english) -> String {
+        L10n.tr("smartshift.\(self == .freespin ? "freespin" : "ratchet")", lang: language)
+    }
+}
+
 /// USB/Wireless polling rate values used by the Bragi protocol (`0x01`).
 public enum PollingRate: UInt16, Codable, Sendable, CaseIterable, Identifiable {
     case hz125 = 1
@@ -404,6 +420,10 @@ public struct PeripheralState: Identifiable, Equatable, Sendable {
     public var mode: DeviceMode?
     public var firmwareVersion: String?
     public var radioFirmwareVersion: String?
+    public var modelID: String?
+    public var smartShiftMode: SmartShiftMode?
+    public var smartShiftThreshold: Int?
+    public var smartShiftTorque: Int?
     public var lastLatencyMs: Double?
     public var packetErrors: Int
     public var lastSeen: Date
@@ -434,6 +454,10 @@ public struct PeripheralState: Identifiable, Equatable, Sendable {
         mode: DeviceMode? = nil,
         firmwareVersion: String? = nil,
         radioFirmwareVersion: String? = nil,
+        modelID: String? = nil,
+        smartShiftMode: SmartShiftMode? = nil,
+        smartShiftThreshold: Int? = nil,
+        smartShiftTorque: Int? = nil,
         lastLatencyMs: Double? = nil,
         packetErrors: Int = 0,
         lastSeen: Date = Date()
@@ -463,6 +487,10 @@ public struct PeripheralState: Identifiable, Equatable, Sendable {
         self.mode = mode
         self.firmwareVersion = firmwareVersion
         self.radioFirmwareVersion = radioFirmwareVersion
+        self.modelID = modelID
+        self.smartShiftMode = smartShiftMode
+        self.smartShiftThreshold = smartShiftThreshold
+        self.smartShiftTorque = smartShiftTorque
         self.lastLatencyMs = lastLatencyMs
         self.packetErrors = packetErrors
         self.lastSeen = lastSeen

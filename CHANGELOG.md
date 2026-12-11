@@ -47,6 +47,15 @@
 - New mouse-button actions **Next/Previous Profile**; every profile
   change shows a short non-activating banner under the menu bar.
 
+### Logitech: SmartShift, extended report rate, device info
+- SmartShift mode (free spin/ratchet), release threshold and tunable
+  ratchet force via `0x2111` (legacy `0x2110` fallback), shown in the
+  Mouse tab.
+- Prefer `0x8061` extended report rate (125–2000 Hz represented) over
+  the legacy `0x8060` interval interface.
+- Read `0x0003` device information: model ID and main firmware entity,
+  shown in the dump and mouse hardware card.
+
 ### Logitech HID++ support (Bolt, Unifying, Bluetooth)
 - Device discovery with names and battery; DPI read/write with
   device-reported limits; DPI up/down/cycle button actions and Sniper DPI;

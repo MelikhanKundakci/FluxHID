@@ -486,6 +486,25 @@ public final class FluxHIDManager: @unchecked Sendable {
         }
     }
 
+    public func setSmartShift(device: PeripheralState, mode: SmartShiftMode?, threshold: Int?, torque: Int?) {
+        guard device.protocolKind == .hidpp else { return }
+        logitechQueue.async { [weak self] in
+            guard let self, let session = self.logitechSession(for: device.dongleKey) else { return }
+            let applied = session.setSmartShift(
+                deviceIndex: device.childId,
+                mode: mode,
+                threshold: threshold,
+                torque: torque
+            )
+            self.logEvent(
+                deviceName: device.name,
+                kind: applied ? .info : .timeout,
+                detail: "SmartShift \(applied ? "updated" : "failed")"
+            )
+            self.scheduleLogitechSessionProbe(groupKey: device.dongleKey)
+        }
+    }
+
     public func setPollingRate(device: PeripheralState, rate: PollingRate) {
         guard device.capabilities.supportsPollingRate || device.capabilities.supportsDPI else { return }
         if device.protocolKind == .hidpp {
@@ -1638,6 +1657,8 @@ public final class FluxHIDManager: @unchecked Sendable {
                             supportsDPI: info.kind == .mouse,
                             supportsPollingRate: info.pollingRate != nil,
                             supportsBrightness: info.brightnessPercent != nil,
+                            supportsSmartShift: info.supportsSmartShift,
+                            supportsTunableTorque: info.supportsTunableTorque,
                             ledZoneCount: 0
                         ),
                         childId: info.index,
@@ -1652,6 +1673,11 @@ public final class FluxHIDManager: @unchecked Sendable {
                         dpiY: info.dpi,
                         dpiMin: info.dpiMin,
                         dpiMax: info.dpiMax,
+                        firmwareVersion: info.firmware,
+                        modelID: info.modelID,
+                        smartShiftMode: info.smartShiftMode,
+                        smartShiftThreshold: info.smartShiftThreshold,
+                        smartShiftTorque: info.smartShiftTorque,
                         lastSeen: Date()
                     )
                 )

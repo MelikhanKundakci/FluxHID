@@ -25,7 +25,11 @@ public enum HIDPPProtocol {
         case batteryStatus = 0x1000
         case adjustableDpi = 0x2201
         case backlight = 0x1982
+        case smartShiftEnhanced = 0x2111
+        case smartShift = 0x2110
         case reportRate = 0x8060
+        case extendedReportRate = 0x8061
+        case deviceInformation = 0x0003
     }
 
     public struct Message: Equatable, Sendable {
@@ -286,6 +290,76 @@ public enum HIDPPProtocol {
         return params
     }
 
+    // MARK: - SmartShift (0x2111 / 0x2110)
+
+    public struct SmartShiftStatus: Equatable, Sendable {
+        public let mode: Int
+        public let threshold: Int
+        public let torque: Int?
+        public let supportsTorque: Bool
+    }
+
+    /// smartShiftEnhanced fn 1: `[mode, autoDisengage, tunableTorque]`.
+    public static func parseSmartShiftEnhancedStatus(_ message: Message) -> SmartShiftStatus? {
+        let p = message.parameters
+        guard p.count >= 2, (1...2).contains(Int(p[0])) else { return nil }
+        let torque = p.count >= 3 ? Int(p[2]) : nil
+        return SmartShiftStatus(mode: Int(p[0]), threshold: Int(p[1]), torque: torque, supportsTorque: torque != nil)
+    }
+
+    /// Legacy smartShift fn 0: `[mode, autoDisengage, autoDisengageDefault]`.
+    public static func parseSmartShiftStatus(_ message: Message) -> SmartShiftStatus? {
+        let p = message.parameters
+        guard p.count >= 2, (1...2).contains(Int(p[0])) else { return nil }
+        return SmartShiftStatus(mode: Int(p[0]), threshold: Int(p[1]), torque: nil, supportsTorque: false)
+    }
+
+    /// smartShiftEnhanced fn 0: `[capabilities, defaultThreshold, defaultTorque, maxForce]`.
+    public static func parseSmartShiftEnhancedCapabilities(_ message: Message) -> Bool? {
+        guard let first = message.parameters.first else { return nil }
+        return (first & 0x01) != 0
+    }
+
+    // MARK: - Device information (0x0003)
+
+    public struct DeviceIdentity: Equatable, Sendable {
+        public let entityCount: Int
+        public let modelID: String?
+    }
+
+    /// deviceInformation fn 0: entity count and application PIDs.
+    public static func parseDeviceIdentity(_ message: Message) -> DeviceIdentity? {
+        let p = message.parameters
+        guard p.count >= 13 else { return nil }
+        let pids = [
+            UInt16(p[7]) << 8 | UInt16(p[8]),
+            UInt16(p[9]) << 8 | UInt16(p[10]),
+            UInt16(p[11]) << 8 | UInt16(p[12])
+        ]
+        let model = pids.first { $0 != 0 }.map { String(format: "0x%04X", $0) }
+        return DeviceIdentity(entityCount: Int(p[0]), modelID: model)
+    }
+
+    /// deviceInformation fn 1: firmware entity `[type, prefix(3), version(2), build(2), …]`.
+    public static func parseFirmwareEntity(_ message: Message) -> String? {
+        let p = message.parameters
+        guard p.count >= 8 else { return nil }
+        let prefix = String(bytes: p[1...3], encoding: .utf8) ?? ""
+        let version = decodeBCD(UInt16(p[4]) << 8 | UInt16(p[5]))
+        let build = decodeBCD(UInt16(p[6]) << 8 | UInt16(p[7]))
+        return "\(prefix)\(version / 100).\(version % 100).\(build)"
+    }
+
+    private static func decodeBCD(_ value: UInt16) -> Int {
+        let v = Int(value)
+        func nibble(_ raw: Int) -> Int { raw < 10 ? raw : 0 }
+        let d1 = nibble((v >> 12) & 0xF)
+        let d2 = nibble((v >> 8) & 0xF)
+        let d3 = nibble((v >> 4) & 0xF)
+        let d4 = nibble(v & 0xF)
+        return d1 * 1000 + d2 * 100 + d3 * 10 + d4
+    }
+
     // MARK: - Report rate (0x8060)
 
     /// The wire value is the report interval in milliseconds (1…8).
@@ -306,6 +380,38 @@ public enum HIDPPProtocol {
     public static func supportsReportRate(_ list: UInt8?, milliseconds: UInt8) -> Bool {
         guard let list, (1...8).contains(Int(milliseconds)) else { return false }
         return (list & (1 << (milliseconds - 1))) != 0
+    }
+
+    // MARK: - Extended report rate (0x8061)
+
+    /// Extended list/rate masks use bit 0 = 125 Hz … bit 6 = 8000 Hz; only
+    /// whole values our `PollingRate` can represent are returned.
+    public static func extendedReportRateHz(fromMaskByte mask: UInt8?) -> [Int] {
+        guard let mask else { return [] }
+        let rates = [125, 250, 500, 1000, 2000, 4000, 8000]
+        return rates.enumerated().compactMap { index, hz in
+            (mask & (1 << index)) != 0 ? hz : nil
+        }
+    }
+
+    public static func extendedReportRateDiscriminant(forHz hz: Int) -> UInt8? {
+        switch hz {
+        case 125: return 0
+        case 250: return 1
+        case 500: return 2
+        case 1000: return 3
+        case 2000: return 4
+        case 4000: return 5
+        case 8000: return 6
+        default: return nil
+        }
+    }
+
+    public static func extendedReportRateHz(fromDiscriminant value: UInt8?) -> Int? {
+        guard let value else { return nil }
+        let rates = [125, 250, 500, 1000, 2000, 4000, 8000]
+        guard Int(value) < rates.count else { return nil }
+        return rates[Int(value)]
     }
 
     // MARK: - Device name decode

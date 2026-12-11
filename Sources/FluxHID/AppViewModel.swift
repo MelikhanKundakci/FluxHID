@@ -717,6 +717,10 @@ final class AppViewModel: ObservableObject {
         }
     }
 
+    func setSmartShift(mode: SmartShiftMode?, threshold: Int?, torque: Int?, for device: PeripheralState) {
+        hidManager.setSmartShift(device: device, mode: mode, threshold: threshold, torque: torque)
+    }
+
     func setDeviceBrightness(_ percent: Int, for device: PeripheralState) {
         hidManager.setBrightness(device: device, percent: percent)
     }

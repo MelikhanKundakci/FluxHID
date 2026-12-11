@@ -16,6 +16,12 @@ final class LogitechSession {
         let dpiMax: Int?
         let brightnessPercent: Int?
         let pollingRate: Int?
+        let modelID: String?
+        let smartShiftMode: SmartShiftMode?
+        let smartShiftThreshold: Int?
+        let smartShiftTorque: Int?
+        let supportsSmartShift: Bool
+        let supportsTunableTorque: Bool
     }
 
     private let channel: HIDPPChannel
@@ -29,6 +35,9 @@ final class LogitechSession {
     private var dpiListCache: [UInt8: [Int]] = [:]
     private var backlightLevels: [UInt8: Int] = [:]
     private var brightnessCache: [UInt8: Int] = [:]
+    private var identityCache: [UInt8: (modelID: String?, firmware: String?)] = [:]
+    private var smartShiftFeatureByDevice: [UInt8: UInt16] = [:]
+    private var torqueSupportByDevice: [UInt8: Bool] = [:]
     private var presentIndexes: Set<UInt8> = []
     private var missCounts: [UInt8: Int] = [:]
     private var probeCount = 0
@@ -160,18 +169,26 @@ final class LogitechSession {
             kind = .unknown
         }
         let dpiValues = kind == .mouse ? deviceDPIValues(index: index) : nil
+        let identity = deviceIdentity(index: index)
+        let smartShift = kind == .mouse ? smartShiftStatus(index: index) : nil
         return DeviceInfo(
             index: index,
             name: name,
             kind: kind,
             batteryPercent: battery?.percent,
             batteryStatusCode: battery?.statusCode,
-            firmware: nil,
+            firmware: identity.firmware,
             dpi: kind == .mouse ? deviceDPI(index: index) : nil,
             dpiMin: dpiValues?.first,
             dpiMax: dpiValues?.last,
             brightnessPercent: kind == .keyboard ? deviceBacklight(index: index) : nil,
-            pollingRate: kind == .mouse ? deviceReportRate(index: index) : nil
+            pollingRate: kind == .mouse ? deviceReportRate(index: index) : nil,
+            modelID: identity.modelID,
+            smartShiftMode: smartShift.flatMap { SmartShiftMode(rawValue: $0.mode) },
+            smartShiftThreshold: smartShift?.threshold,
+            smartShiftTorque: smartShift?.torque,
+            supportsSmartShift: smartShift != nil,
+            supportsTunableTorque: smartShift?.supportsTorque ?? false
         )
     }
 
@@ -320,8 +337,121 @@ final class LogitechSession {
         return values
     }
 
+    /// Static identity from 0x0003 (read once per connection).
+    private func deviceIdentity(index: UInt8) -> (modelID: String?, firmware: String?) {
+        if let cached = identityCache[index] { return cached }
+        var modelID: String?
+        var firmware: String?
+        if let feature = featureIndex(.deviceInformation, deviceIndex: index) {
+            if let infoResponse = request(deviceIndex: index, featureIndex: feature, functionID: 0, parameters: [0x00, 0x00, 0x00]),
+               let identity = HIDPPProtocol.parseDeviceIdentity(infoResponse) {
+                modelID = identity.modelID
+                if identity.entityCount > 0,
+                   let fwResponse = request(
+                       deviceIndex: index,
+                       featureIndex: feature,
+                       functionID: 1,
+                       parameters: [0x00, 0x00, 0x00]
+                   ) {
+                    firmware = HIDPPProtocol.parseFirmwareEntity(fwResponse)
+                }
+            }
+        }
+        let result = (modelID, firmware)
+        identityCache[index] = result
+        return result
+    }
+
+    /// SmartShift status (0x2111 preferred, 0x2110 fallback).
+    private func smartShiftStatus(index: UInt8) -> HIDPPProtocol.SmartShiftStatus? {
+        guard let featureID = smartShiftFeatureID(index: index),
+              let feature = featureIndex(
+                featureID == HIDPPProtocol.Feature.smartShiftEnhanced.rawValue ? .smartShiftEnhanced : .smartShift,
+                deviceIndex: index
+              ) else {
+            return nil
+        }
+        if featureID == HIDPPProtocol.Feature.smartShiftEnhanced.rawValue {
+            if torqueSupportByDevice[index] == nil,
+               let caps = request(deviceIndex: index, featureIndex: feature, functionID: 0, parameters: [0x00, 0x00, 0x00]) {
+                torqueSupportByDevice[index] = HIDPPProtocol.parseSmartShiftEnhancedCapabilities(caps) ?? false
+            }
+            guard let status = request(deviceIndex: index, featureIndex: feature, functionID: 1, parameters: [0x00, 0x00, 0x00]),
+                  var parsed = HIDPPProtocol.parseSmartShiftEnhancedStatus(status) else {
+                return nil
+            }
+            parsed = HIDPPProtocol.SmartShiftStatus(
+                mode: parsed.mode,
+                threshold: parsed.threshold,
+                torque: parsed.torque,
+                supportsTorque: torqueSupportByDevice[index] ?? false
+            )
+            return parsed
+        }
+        guard let status = request(deviceIndex: index, featureIndex: feature, functionID: 0, parameters: [0x00, 0x00, 0x00]) else {
+            return nil
+        }
+        return HIDPPProtocol.parseSmartShiftStatus(status)
+    }
+
+    private func smartShiftFeatureID(index: UInt8) -> UInt16? {
+        if let cached = smartShiftFeatureByDevice[index] { return cached }
+        if featureIndex(.smartShiftEnhanced, deviceIndex: index) != nil {
+            smartShiftFeatureByDevice[index] = HIDPPProtocol.Feature.smartShiftEnhanced.rawValue
+            return HIDPPProtocol.Feature.smartShiftEnhanced.rawValue
+        }
+        if featureIndex(.smartShift, deviceIndex: index) != nil {
+            smartShiftFeatureByDevice[index] = HIDPPProtocol.Feature.smartShift.rawValue
+            return HIDPPProtocol.Feature.smartShift.rawValue
+        }
+        return nil
+    }
+
+    func setSmartShift(
+        deviceIndex: UInt8,
+        mode: SmartShiftMode?,
+        threshold: Int?,
+        torque: Int?
+    ) -> Bool {
+        guard let featureID = smartShiftFeatureID(index: deviceIndex),
+              let feature = featureIndex(
+                featureID == HIDPPProtocol.Feature.smartShiftEnhanced.rawValue ? .smartShiftEnhanced : .smartShift,
+                deviceIndex: deviceIndex
+              ) else {
+            return false
+        }
+        let modeByte = UInt8(mode?.rawValue ?? 0)
+        let thresholdByte = UInt8(min(254, max(1, threshold ?? 0)))
+        if featureID == HIDPPProtocol.Feature.smartShiftEnhanced.rawValue {
+            let torqueByte = torque.map { UInt8(min(100, max(1, $0))) } ?? 0
+            return writeRequest(
+                deviceIndex: deviceIndex,
+                featureIndex: feature,
+                functionID: 2,
+                parameters: [modeByte, thresholdByte, torqueByte]
+            ) != nil
+        }
+        return writeRequest(
+            deviceIndex: deviceIndex,
+            featureIndex: feature,
+            functionID: 1,
+            parameters: [modeByte, thresholdByte, 0x00]
+        ) != nil
+    }
+
     /// Adjustable report rate (0x8060, fn 1). Returns hertz.
     private func deviceReportRate(index: UInt8) -> Int? {
+        if let feature = featureIndex(.extendedReportRate, deviceIndex: index) {
+            let connection: UInt8 = isReceiverLike ? 1 : 0
+            if let response = request(
+                deviceIndex: index,
+                featureIndex: feature,
+                functionID: 2,
+                parameters: [connection, 0x00, 0x00]
+            ), let hz = HIDPPProtocol.extendedReportRateHz(fromDiscriminant: response.parameters.first) {
+                return hz
+            }
+        }
         guard let feature = featureIndex(.reportRate, deviceIndex: index),
               let response = request(deviceIndex: index, featureIndex: feature, functionID: 1, parameters: [0x00, 0x00, 0x00]),
               let hz = HIDPPProtocol.reportRateHz(fromMilliseconds: response.parameters.first) else {
@@ -350,6 +480,26 @@ final class LogitechSession {
     }
 
     func setReportRate(deviceIndex: UInt8, hz: Int) -> Bool {
+        if let feature = featureIndex(.extendedReportRate, deviceIndex: deviceIndex),
+           let discriminant = HIDPPProtocol.extendedReportRateDiscriminant(forHz: hz) {
+            let connection: UInt8 = isReceiverLike ? 1 : 0
+            if let list = request(
+                deviceIndex: deviceIndex,
+                featureIndex: feature,
+                functionID: 1,
+                parameters: [0x00, 0x00, 0x00]
+            ) {
+                let mask = list.parameters.count > 1 ? list.parameters[1] : list.parameters.first
+                if HIDPPProtocol.extendedReportRateHz(fromMaskByte: mask).contains(hz) {
+                    return writeRequest(
+                        deviceIndex: deviceIndex,
+                        featureIndex: feature,
+                        functionID: 3,
+                        parameters: [discriminant, 0x00, 0x00]
+                    ) != nil
+                }
+            }
+        }
         guard let feature = featureIndex(.reportRate, deviceIndex: deviceIndex),
               let ms = HIDPPProtocol.reportRateMilliseconds(forHz: hz) else { return false }
         if let listResponse = request(deviceIndex: deviceIndex, featureIndex: feature, functionID: 0, parameters: [0x00, 0x00, 0x00]),

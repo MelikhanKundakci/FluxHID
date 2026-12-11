@@ -10,6 +10,8 @@ struct MouseView: View {
     @State private var linkLiveXY: Bool = true
     @State private var recordingShortcutRow: String?
     @State private var shortcutMonitor: Any?
+    @State private var smartShiftThresholdDrafts: [String: Double] = [:]
+    @State private var smartShiftTorqueDrafts: [String: Double] = [:]
 
     private var selectedMouse: PeripheralState? {
         if let selectedMouseID, let found = viewModel.mice.first(where: { $0.id == selectedMouseID }) {
@@ -119,6 +121,92 @@ struct MouseView: View {
                                     set: { viewModel.setAngleSnapping($0, for: mouse) }
                                 )
                             )
+                        }
+
+                        if mouse.capabilities.supportsSmartShift {
+                            Divider()
+                            HStack {
+                                Text(viewModel.tr("mouse.smartShift"))
+                                Spacer()
+                                Picker("", selection: Binding(
+                                    get: { mouse.smartShiftMode ?? .ratchet },
+                                    set: { mode in
+                                        viewModel.setSmartShift(
+                                            mode: mode,
+                                            threshold: mouse.smartShiftThreshold,
+                                            torque: mouse.smartShiftTorque,
+                                            for: mouse
+                                        )
+                                    }
+                                )) {
+                                    ForEach(SmartShiftMode.allCases, id: \.self) { mode in
+                                        Text(mode.displayName(in: viewModel.settings.language)).tag(mode)
+                                    }
+                                }
+                                .labelsHidden()
+                                .pickerStyle(.segmented)
+                                .frame(maxWidth: 220)
+                            }
+
+                            HStack {
+                                Text(viewModel.tr("mouse.smartShiftThreshold"))
+                                Slider(
+                                    value: Binding(
+                                        get: {
+                                            smartShiftThresholdDrafts[mouse.id]
+                                                ?? Double(mouse.smartShiftThreshold ?? 16)
+                                        },
+                                        set: { smartShiftThresholdDrafts[mouse.id] = $0 }
+                                    ),
+                                    in: 1...50,
+                                    step: 1,
+                                    onEditingChanged: { editing in
+                                        guard !editing else { return }
+                                        let value = Int(smartShiftThresholdDrafts[mouse.id] ?? Double(mouse.smartShiftThreshold ?? 16))
+                                        viewModel.setSmartShift(
+                                            mode: nil,
+                                            threshold: value,
+                                            torque: nil,
+                                            for: mouse
+                                        )
+                                        smartShiftThresholdDrafts[mouse.id] = nil
+                                    }
+                                )
+                                Text("\(Int(smartShiftThresholdDrafts[mouse.id] ?? Double(mouse.smartShiftThreshold ?? 16)))")
+                                    .font(.callout.monospacedDigit())
+                                    .frame(width: 40, alignment: .trailing)
+                            }
+
+                            if mouse.capabilities.supportsTunableTorque {
+                                HStack {
+                                    Text(viewModel.tr("mouse.smartShiftTorque"))
+                                    Slider(
+                                        value: Binding(
+                                            get: {
+                                                smartShiftTorqueDrafts[mouse.id]
+                                                    ?? Double(mouse.smartShiftTorque ?? 50)
+                                            },
+                                            set: { smartShiftTorqueDrafts[mouse.id] = $0 }
+                                        ),
+                                        in: 1...100,
+                                        step: 1,
+                                        onEditingChanged: { editing in
+                                            guard !editing else { return }
+                                            let value = Int(smartShiftTorqueDrafts[mouse.id] ?? Double(mouse.smartShiftTorque ?? 50))
+                                            viewModel.setSmartShift(
+                                                mode: nil,
+                                                threshold: nil,
+                                                torque: value,
+                                                for: mouse
+                                            )
+                                            smartShiftTorqueDrafts[mouse.id] = nil
+                                        }
+                                    )
+                                    Text("\(Int(smartShiftTorqueDrafts[mouse.id] ?? Double(mouse.smartShiftTorque ?? 50)))%")
+                                        .font(.callout.monospacedDigit())
+                                        .frame(width: 45, alignment: .trailing)
+                                }
+                            }
                         }
                     } else {
                         Text(viewModel.tr("mouse.nonBragiNote", mouse.protocolKind.rawValue))
