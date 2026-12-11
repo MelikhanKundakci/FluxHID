@@ -18,6 +18,7 @@ final class LogitechSession {
     private var featureCache: [UInt32: UInt8] = [:]
     private var nameCache: [UInt8: String] = [:]
     private var presentIndexes: Set<UInt8> = []
+    private var missCounts: [UInt8: Int] = [:]
     private var probeCount = 0
 
     init(channel: HIDPPChannel, descriptor: HIDDeviceDescriptor) {
@@ -42,40 +43,43 @@ final class LogitechSession {
 
     func probe() -> [DeviceInfo] {
         probeCount += 1
-        let fullScan = probeCount == 1 || probeCount % 8 == 0
+        let fullScan = probeCount == 1 || probeCount % 6 == 0
+        let candidates = candidateIndexes
+
         if fullScan {
-            presentIndexes = []
-        }
-        for index in candidateIndexes {
-            if fullScan || presentIndexes.contains(index) {
-                if isDevicePresent(index) {
-                    presentIndexes.insert(index)
-                } else {
-                    presentIndexes.remove(index)
+            let found = channel.scanPresence(candidates, timeout: 1.3)
+            if !found.isEmpty {
+                for index in candidates {
+                    if found.contains(index) {
+                        presentIndexes.insert(index)
+                        missCounts[index] = 0
+                    } else if presentIndexes.contains(index) {
+                        let misses = (missCounts[index] ?? 0) + 1
+                        missCounts[index] = misses
+                        if misses >= 3 {
+                            presentIndexes.remove(index)
+                            missCounts[index] = 0
+                        }
+                    }
                 }
             }
+        } else if !presentIndexes.isEmpty {
+            // Cheap refresh of known devices (short window, burst).
+            let known = Array(presentIndexes)
+            let found = channel.scanPresence(known, timeout: 0.6)
+            for index in known where !found.contains(index) {
+                let misses = (missCounts[index] ?? 0) + 1
+                missCounts[index] = misses
+                if misses >= 3 {
+                    presentIndexes.remove(index)
+                    missCounts[index] = 0
+                }
+            }
+            for index in found { missCounts[index] = 0 }
         }
+
         return presentIndexes.sorted().compactMap { deviceInfo(index: $0) }
     }
-
-    private func isDevicePresent(_ index: UInt8) -> Bool {
-        // Root feature (index 0x00) getFeature(0x0000) answers when a device
-        // sits behind this index. Sleeping receivers may miss the first
-        // packet, so retry once.
-        for attempt in 0..<2 {
-            let response = channel.request(
-                deviceIndex: index,
-                featureIndex: 0x00,
-                functionID: 0,
-                parameters: [0x00, 0x00],
-                timeout: attempt == 0 ? fullScanTimeout : fullScanTimeout + 0.2
-            )
-            if response != nil { return true }
-        }
-        return false
-    }
-
-    private var fullScanTimeout: TimeInterval { 0.3 }
 
     private func deviceInfo(index: UInt8) -> DeviceInfo? {
         let name = deviceName(index: index)
@@ -111,7 +115,7 @@ final class LogitechSession {
             featureIndex: 0x00,
             functionID: 0,
             parameters: [UInt8(feature.rawValue & 0xFF), UInt8(feature.rawValue >> 8)],
-            timeout: 0.2
+            timeout: 0.9
         )
         guard let response, let index = HIDPPProtocol.featureIndex(fromRootResponse: response) else {
             return nil
@@ -127,7 +131,7 @@ final class LogitechSession {
             deviceIndex: index,
             featureIndex: feature,
             functionID: 0,
-            timeout: 0.2
+            timeout: 0.9
         ), let count = countResponse.parameters.first, count > 0 else {
             return nil
         }
@@ -140,7 +144,7 @@ final class LogitechSession {
                 featureIndex: feature,
                 functionID: 1,
                 parameters: [offset],
-                timeout: 0.2
+                timeout: 0.9
             ), let text = HIDPPProtocol.parseDeviceNameChunk(chunk) else {
                 break
             }
@@ -155,12 +159,12 @@ final class LogitechSession {
 
     private func battery(index: UInt8) -> HIDPPProtocol.BatteryReading? {
         if let feature = featureIndex(.batteryUnified, deviceIndex: index),
-           let response = channel.request(deviceIndex: index, featureIndex: feature, functionID: 1, timeout: 0.25),
+           let response = channel.request(deviceIndex: index, featureIndex: feature, functionID: 1, timeout: 0.9),
            let reading = HIDPPProtocol.parseUnifiedBattery(response) {
             return reading
         }
         if let feature = featureIndex(.batteryStatus, deviceIndex: index),
-           let response = channel.request(deviceIndex: index, featureIndex: feature, functionID: 0, timeout: 0.25),
+           let response = channel.request(deviceIndex: index, featureIndex: feature, functionID: 0, timeout: 0.9),
            let reading = HIDPPProtocol.parseLegacyBattery(response) {
             return reading
         }

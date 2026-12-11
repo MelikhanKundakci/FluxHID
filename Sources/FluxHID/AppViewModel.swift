@@ -500,6 +500,21 @@ final class AppViewModel: ObservableObject {
         deviceStore.clearEvents()
     }
 
+    /// Plain-text export of the connection/event log for bug reports.
+    func eventLogText() -> String {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "HH:mm:ss"
+        let lines = connectionEvents.reversed().map { event in
+            "\(formatter.string(from: event.timestamp)) [\(event.kind.rawValue)] \(event.deviceName): \(event.detail)"
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    func copyEventLogToClipboard() {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(eventLogText(), forType: .string)
+    }
+
     func copyDiagnosticsDumpToClipboard() {
         let report = DiagnosticsFormatter.markdownReport(
             devices: devices,

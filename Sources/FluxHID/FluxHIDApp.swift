@@ -8,6 +8,12 @@ import SwiftUI
 final class MenuBarPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
+
+    /// Without this, AppKit clamps the panel to the screen's visible frame
+    /// and the panel slides under the menu bar (looked "cut into" it).
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+        frameRect
+    }
 }
 
 @MainActor

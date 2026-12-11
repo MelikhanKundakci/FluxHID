@@ -21,6 +21,13 @@ final class HIDPPChannel {
     private var pendingResponse: [UInt8]?
     private var nextSoftwareID: UInt8 = 1
 
+    // Burst presence scan (Bolt/Unifying answer with variable latency;
+    // sending all probes at once and collecting for a window is both
+    // faster and more reliable than serial 0.3 s timeouts).
+    private var isScanning = false
+    private var scanResults: Set<UInt8> = []
+    private var scanSemaphore: DispatchSemaphore?
+
     init(groupKey: String) {
         self.groupKey = groupKey
     }
@@ -140,8 +147,66 @@ final class HIDPPChannel {
         semaphore?.signal()
     }
 
+    /// Sends root `getFeature(0x0000)` to all given device indexes at once
+    /// and collects which ones answer within `timeout`.
+    func scanPresence(_ indexes: [UInt8], timeout: TimeInterval) -> Set<UInt8> {
+        ioLock.lock()
+        defer { ioLock.unlock() }
+        guard let endpoint else { return [] }
+
+        let semaphore = DispatchSemaphore(value: 0)
+        stateLock.lock()
+        isScanning = true
+        scanResults = []
+        scanSemaphore = semaphore
+        stateLock.unlock()
+
+        var softwareID: UInt8 = 1
+        for index in indexes {
+            let packet = HIDPPProtocol.buildRequest(
+                deviceIndex: index,
+                featureIndex: 0x00,
+                functionID: 0,
+                softwareID: softwareID,
+                parameters: [0x00, 0x00]
+            )
+            softwareID = softwareID == 15 ? 1 : softwareID + 1
+            _ = endpoint.sendOutputReport(packet, reportID: CFIndex(packet[0]))
+        }
+
+        let deadline = CFAbsoluteTimeGetCurrent() + timeout
+        var results: Set<UInt8> = []
+        while true {
+            stateLock.lock()
+            results.formUnion(scanResults)
+            scanResults = []
+            stateLock.unlock()
+            if results.count == indexes.count { break }
+            let remaining = deadline - CFAbsoluteTimeGetCurrent()
+            if remaining <= 0 { break }
+            _ = semaphore.wait(timeout: .now() + remaining)
+        }
+        stateLock.lock()
+        results.formUnion(scanResults)
+        scanResults = []
+        isScanning = false
+        scanSemaphore = nil
+        stateLock.unlock()
+        return results
+    }
+
     private func handleReport(_ report: [UInt8]) {
         guard let message = HIDPPProtocol.parse(report) else { return }
+        stateLock.lock()
+        let scanning = isScanning
+        if scanning, !message.isNotification, message.functionID == 0, message.featureIndex == 0x00 {
+            scanResults.insert(message.deviceIndex)
+            let semaphore = scanSemaphore
+            stateLock.unlock()
+            semaphore?.signal()
+            return
+        }
+        stateLock.unlock()
         if message.isNotification {
             // Only notifications schedule follow-up probes; triggering on
             // responses created a request→probe→request storm.

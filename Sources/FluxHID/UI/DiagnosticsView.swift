@@ -291,6 +291,11 @@ struct DiagnosticsView: View {
             symbol: "waveform.path.ecg",
             headerAccessory: {
                 if !viewModel.connectionEvents.isEmpty {
+                    Button(viewModel.tr("diag.copyEvents")) {
+                        viewModel.copyEventLogToClipboard()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
                     Button(viewModel.tr("diag.clearEvents")) {
                         viewModel.clearEvents()
                     }
