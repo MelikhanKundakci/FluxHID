@@ -26,6 +26,10 @@ jobs:
       # Job-level (evaluated before steps), so step-level `if:` can read it.
       # `secrets` is NOT allowed directly in `if:` conditions.
       HAS_TAP_PAT: ${{ secrets.HOMEBREW_TAP_PAT != '' }}
+      # Optional stable signing: keeps macOS Accessibility (TCC) grants
+      # across updates. Requires three repo secrets (see README).
+      HAS_SIGNING_CERT: ${{ secrets.SIGNING_CERT_P12_BASE64 != '' }}
+      SIGN_IDENTITY: ${{ secrets.SIGNING_IDENTITY }}
 
     steps:
       - name: Checkout
@@ -46,12 +50,30 @@ jobs:
           esac
           echo "Release $TAG (version $VERSION)"
 
+      - name: Import signing certificate (optional, stable TCC)
+        if: env.HAS_SIGNING_CERT == 'true'
+        env:
+          CERT_P12_BASE64: ${{ secrets.SIGNING_CERT_P12_BASE64 }}
+          CERT_PASSWORD: ${{ secrets.SIGNING_CERT_PASSWORD }}
+        run: |
+          KEYCHAIN="$RUNNER_TEMP/fluxhid-signing.keychain-db"
+          security create-keychain -p actions "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p actions "$KEYCHAIN"
+          echo "$CERT_P12_BASE64" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security import "$RUNNER_TEMP/cert.p12" -k "$KEYCHAIN" -P "$CERT_PASSWORD" -T /usr/bin/codesign
+          security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
+          security set-key-partition-list -S apple-tool:,apple: -s -k actions "$KEYCHAIN"
+          rm -f "$RUNNER_TEMP/cert.p12"
+          echo "Signing identity: ${SIGN_IDENTITY}"
+
       - name: Run unit tests
         run: swift test
 
       - name: Build universal app, ZIP & DMG
         env:
           FLUXHID_VERSION: ${{ steps.version.outputs.version }}
+          SIGN_IDENTITY: ${{ secrets.SIGNING_IDENTITY }}
         run: |
           chmod +x scripts/build-app.sh scripts/package-release.sh scripts/build-dmg.sh scripts/homebrew/update-cask.sh
           ./scripts/build-app.sh

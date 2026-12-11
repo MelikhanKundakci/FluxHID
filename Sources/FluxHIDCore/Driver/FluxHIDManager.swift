@@ -288,6 +288,34 @@ public final class FluxHIDManager: @unchecked Sendable {
         workQueue.async { [weak self] in
             self?.probeAllChannels(fullMetadata: true)
         }
+        scheduleMatchedDeviceReenumeration()
+    }
+
+    /// Re-enumerates devices currently matched by IOHIDManager and feeds any
+    /// interface we did not see yet into `handleDeviceMatched`. IOKit
+    /// occasionally misses match callbacks for Bluetooth devices that are
+    /// paired/connected after launch (device only appeared after an app
+    /// restart); this recovers them on Rescan and on every poll tick.
+    private func scheduleMatchedDeviceReenumeration() {
+        guard let rl = runLoop else { return }
+        CFRunLoopPerformBlock(rl, CFRunLoopMode.defaultMode.rawValue) { [weak self] in
+            self?.enumerateMatchedDevices()
+        }
+        CFRunLoopWakeUp(rl)
+    }
+
+    private func enumerateMatchedDevices() {
+        guard let mgr = hidManager,
+              let devices = IOHIDManagerCopyDevices(mgr) as? Set<IOHIDDevice> else { return }
+        for device in devices {
+            let ptr = Unmanaged.passUnretained(device).toOpaque()
+            channelsLock.lock()
+            let known = deviceToGroupKey[ptr] != nil
+            channelsLock.unlock()
+            if !known {
+                handleDeviceMatched(device)
+            }
+        }
     }
 
     // MARK: - Hardware Commands
@@ -756,6 +784,7 @@ public final class FluxHIDManager: @unchecked Sendable {
         timer.schedule(deadline: .now() + .seconds(intervalSeconds), repeating: .seconds(intervalSeconds))
         timer.setEventHandler { [weak self] in
             self?.probeAllChannels(fullMetadata: false)
+            self?.scheduleMatchedDeviceReenumeration()
         }
         timer.resume()
         pollTimer = timer
@@ -845,6 +874,23 @@ public final class FluxHIDManager: @unchecked Sendable {
         let ptr = Unmanaged.passUnretained(device).toOpaque()
         let groupKey = desc.groupKey
 
+        // Hot-plug diagnostics: log every newly seen interface once, so a
+        // Bluetooth switch that "needs an app restart" can be diagnosed
+        // from the event log (match arriving? claimed or passive?).
+        channelsLock.lock()
+        let isNewInterface = deviceToGroupKey[ptr] == nil
+        channelsLock.unlock()
+        if isNewInterface {
+            logEvent(
+                deviceName: desc.productName,
+                kind: .info,
+                detail: String(
+                    format: "HID match: VID 0x%04X PID 0x%04X page 0x%04X usage %u (out %d B)",
+                    desc.vendorID, desc.productID, desc.primaryUsagePage, desc.primaryUsage, desc.maxOutputReportSize
+                )
+            )
+        }
+
         let claimingDriver = registry.driver(forVendorID: desc.vendorID, productID: desc.productID, usagePage: desc.primaryUsagePage)
         let claimsControl = claimingDriver?.claimsControlEndpoint(usagePage: desc.primaryUsagePage, usage: desc.primaryUsage) ?? false
         // Best-effort Bluetooth (Phase 6): Corsair Bragi devices paired over
@@ -855,6 +901,13 @@ public final class FluxHIDManager: @unchecked Sendable {
         // device answers. Failure falls back to passive (see below).
         let isCorsairBragiBluetoothCandidate =
             desc.vendorID == corsairVendorID && desc.primaryUsagePage == bragiUsagePage
+        if !claimsControl, isNewInterface {
+            logEvent(
+                deviceName: desc.productName,
+                kind: .info,
+                detail: isCorsairBragiBluetoothCandidate ? "Bragi BT candidate → probing" : "Passive interface (no vendor claim)"
+            )
+        }
         guard claimsControl || isCorsairBragiBluetoothCandidate else {
             let isPassiveRelevant = legacyNXPUsagePages.contains(desc.primaryUsagePage)
                 || (desc.primaryUsagePage == 0x01 && (desc.primaryUsage == 2 || desc.primaryUsage == 6))

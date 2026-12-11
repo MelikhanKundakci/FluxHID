@@ -93,6 +93,30 @@ cd FluxHID
 open dist/FluxHID.app
 ```
 
+### Stable Code Signing (keeps Accessibility across updates)
+
+CI builds are ad-hoc signed, so macOS treats every update as a new app and
+drops the Accessibility grant (it must be removed and re-added after each
+update). To keep the grant permanently, sign release builds with your Apple
+Development identity:
+
+1. Keychain Access → My Certificates → right-click **Apple Development:
+   …** → **Export** → save as `fluxhid-signing.p12` with a password.
+2. Base64-encode it and copy the output:
+   ```bash
+   base64 -i fluxhid-signing.p12 | pbcopy
+   ```
+3. In **FluxHID → Settings → Secrets and variables → Actions**, add:
+   - `SIGNING_CERT_P12_BASE64` — the copied base64 text
+   - `SIGNING_CERT_PASSWORD` — the password chosen in step 1
+   - `SIGNING_IDENTITY` — the identity name from
+     `security find-identity -v -p codesigning` (e.g.
+     `Apple Development: you@example.com (XXXXXXXXXX)`)
+4. Delete the local `.p12` after uploading.
+
+From the next release on, macOS keeps the Accessibility permission because
+the app identity stays stable.
+
 ### Run CLI Probe & Unit Tests
 ```bash
 swift run fluxhid-probe
