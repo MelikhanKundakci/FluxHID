@@ -7,28 +7,49 @@ import SwiftUI
 
 @MainActor
 final class AppViewModel: ObservableObject {
-    @Published var devices: [PeripheralState] = []
-    @Published var hubWarnings: [USBHubWarning] = []
-    @Published var icueStatus: ICUEStatus = ICUEStatus()
-    @Published var connectionEvents: [ConnectionEvent] = []
-    @Published var lowBatteryBannerDevice: String?
+    // Phase 4c-1: coordinator + derived projections (see FluxHIDStores.swift).
+    // Views keep using this facade; stores own the published mirrors.
+    let deviceStore: DeviceStore
+    let profileStore: ProfileStore
+    let inputStore: InputStore
 
+    // Device mirrors (forwarded; writes go through deviceStore.apply* in callbacks)
+    var devices: [PeripheralState] { deviceStore.devices }
+    var hubWarnings: [USBHubWarning] { deviceStore.hubWarnings }
+    var icueStatus: ICUEStatus { deviceStore.icueStatus }
+    var connectionEvents: [ConnectionEvent] { deviceStore.connectionEvents }
+    var lowBatteryBannerDevice: String? { deviceStore.lowBatteryBannerDevice }
+
+    // Single writable truth. didSet still drives engine pushes in 4c-1;
+    // Phase 4c-2 replaces it with an explicit commit(old:) diff.
     @Published var settings: AppSettings {
         didSet {
+            profileStore.apply(settings)
             handleSettingsDidChange()
         }
     }
 
-    @Published var hasAccessibilityPermission: Bool = InputInterceptor.hasAccessibilityPermission
-    @Published var isEventTapActive: Bool = false
-    @Published var blockedChatterCount: Int = 0
-    @Published var recentChatterEvents: [ChatterEvent] = []
-    @Published var keyStats: [KeyChatterStat] = []
+    // Input mirrors (forwarded)
+    var hasAccessibilityPermission: Bool { inputStore.hasAccessibilityPermission }
+    var isEventTapActive: Bool { inputStore.isEventTapActive }
+    var blockedChatterCount: Int { inputStore.blockedChatterCount }
+    var recentChatterEvents: [ChatterEvent] { inputStore.recentChatterEvents }
+    var keyStats: [KeyChatterStat] { inputStore.keyStats }
+    var lastObservedMouseButton: Int64? {
+        get { inputStore.lastObservedMouseButton }
+        set { inputStore.lastObservedMouseButton = newValue }
+    }
+    var lastObservedVendorButton: VendorButtonEvent? {
+        get { inputStore.lastObservedVendorButton }
+        set { inputStore.lastObservedVendorButton = newValue }
+    }
+    var isCapturingMouseButton: Bool {
+        get { inputStore.isCapturingMouseButton }
+        set { inputStore.isCapturingMouseButton = newValue }
+    }
+
     @Published var testTypingText: String = ""
     @Published var statusBannerMessage: String?
-    @Published var lastObservedMouseButton: Int64?
-    @Published var lastObservedVendorButton: VendorButtonEvent?
-    @Published var isCapturingMouseButton: Bool = false
 
     private let settingsStore = SettingsStore()
     private let hidManager = FluxHIDManager()
@@ -46,6 +67,9 @@ final class AppViewModel: ObservableObject {
 
     init() {
         let loaded = settingsStore.load()
+        self.deviceStore = DeviceStore()
+        self.profileStore = ProfileStore(settings: loaded)
+        self.inputStore = InputStore()
         self.settings = loaded
         self.inputInterceptor = InputInterceptor(profile: loaded.activeProfile, macros: loaded.macros)
         hidManager.logLanguage = loaded.language
@@ -72,37 +96,14 @@ final class AppViewModel: ObservableObject {
         set { settings.activeProfile = newValue }
     }
 
-    var mice: [PeripheralState] {
-        devices.filter { $0.kind == .mouse }
-    }
-
-    var keyboards: [PeripheralState] {
-        devices.filter { $0.kind == .keyboard }
-    }
-
-    var dongles: [PeripheralState] {
-        devices.filter { $0.kind == .dongle }
-    }
-
-    var primaryMouse: PeripheralState? {
-        mice.first
-    }
-
-    var primaryKeyboard: PeripheralState? {
-        keyboards.first
-    }
-
-    var controllableDevices: [PeripheralState] {
-        devices.filter { $0.kind != .dongle }
-    }
-
-    var rgbDevices: [PeripheralState] {
-        controllableDevices.filter { $0.capabilities.supportsBrightness || $0.capabilities.supportsRGB }
-    }
-
-    var batteryDevices: [PeripheralState] {
-        controllableDevices.filter { $0.batteryPercent != nil }
-    }
+    var mice: [PeripheralState] { deviceStore.mice }
+    var keyboards: [PeripheralState] { deviceStore.keyboards }
+    var dongles: [PeripheralState] { deviceStore.dongles }
+    var primaryMouse: PeripheralState? { deviceStore.primaryMouse }
+    var primaryKeyboard: PeripheralState? { deviceStore.primaryKeyboard }
+    var controllableDevices: [PeripheralState] { deviceStore.controllableDevices }
+    var rgbDevices: [PeripheralState] { deviceStore.rgbDevices }
+    var batteryDevices: [PeripheralState] { deviceStore.batteryDevices }
 
     var menuBarSymbol: String {
         if !icueStatus.activeHIDConflicts.isEmpty || !hubWarnings.isEmpty {
@@ -125,34 +126,25 @@ final class AppViewModel: ObservableObject {
         hidManager.onDevicesChanged = { [weak self] updated in
             DispatchQueue.main.async {
                 guard let self else { return }
-                self.devices = updated
+                self.deviceStore.apply(devices: updated)
                 self.ensureDefaultMenuBarSelection(for: updated)
                 self.checkLowBattery(devices: updated)
             }
         }
         hidManager.onHubWarningsChanged = { [weak self] warnings in
             DispatchQueue.main.async {
-                self?.hubWarnings = warnings
+                self?.deviceStore.apply(hubWarnings: warnings)
             }
         }
         hidManager.onEventLogged = { [weak self] event in
             DispatchQueue.main.async {
-                guard let self else { return }
-                self.connectionEvents.insert(event, at: 0)
-                if self.connectionEvents.count > 100 {
-                    self.connectionEvents.removeLast(self.connectionEvents.count - 100)
-                }
+                self?.deviceStore.appendEvent(event)
             }
         }
 
         inputInterceptor.onStatsUpdated = { [weak self] snap in
             DispatchQueue.main.async {
-                guard let self else { return }
-                self.hasAccessibilityPermission = snap.hasAccessibilityPermission
-                self.isEventTapActive = snap.isTapActive
-                self.blockedChatterCount = snap.blockedCount
-                self.recentChatterEvents = snap.recentChatterEvents
-                self.keyStats = snap.keyStats
+                self?.inputStore.apply(snapshot: snap)
             }
         }
 
@@ -235,7 +227,7 @@ final class AppViewModel: ObservableObject {
     private func refreshAccessibilityQuick() {
         let trusted = InputInterceptor.hasAccessibilityPermission
         if trusted != hasAccessibilityPermission {
-            hasAccessibilityPermission = trusted
+            inputStore.setAccessibilityPermission(trusted)
         }
         if trusted && !isEventTapActive {
             _ = inputInterceptor.start()
@@ -251,12 +243,11 @@ final class AppViewModel: ObservableObject {
                 guard let self else { return }
                 self.isCheckingICUE = false
                 if status != self.icueStatus {
-                    self.icueStatus = status
+                    self.deviceStore.apply(icueStatus: status)
                     if !status.activeHIDConflicts.isEmpty {
                         let names = status.activeHIDConflicts.map(\.displayLabel).joined(separator: ", ")
-                        self.connectionEvents.insert(
-                            ConnectionEvent(deviceName: "iCUE", kind: .icueConflict, detail: names),
-                            at: 0
+                        self.deviceStore.appendEvent(
+                            ConnectionEvent(deviceName: "iCUE", kind: .icueConflict, detail: names)
                         )
                     }
                 }
@@ -269,9 +260,8 @@ final class AppViewModel: ObservableObject {
     func activateProfile(_ profile: DeviceProfile) {
         settings.activeProfileID = profile.id
         applyHardwareProfileSettings(profile)
-        connectionEvents.insert(
-            ConnectionEvent(deviceName: profile.name, kind: .info, detail: tr("log.profileActivated")),
-            at: 0
+        deviceStore.appendEvent(
+            ConnectionEvent(deviceName: profile.name, kind: .info, detail: tr("log.profileActivated"))
         )
     }
 
@@ -316,25 +306,24 @@ final class AppViewModel: ObservableObject {
 
     private func checkLowBattery(devices: [PeripheralState]) {
         guard settings.lowBatteryAlertsEnabled else {
-            lowBatteryBannerDevice = nil
+            deviceStore.setLowBatteryBanner(nil)
             return
         }
         for dev in devices where dev.kind != .dongle {
             guard let bat = dev.batteryPercent else { continue }
             if bat <= settings.lowBatteryAlertThreshold && dev.batteryStatus != .charging {
-                lowBatteryBannerDevice = "\(dev.name) (\(bat)%)"
+                deviceStore.setLowBatteryBanner("\(dev.name) (\(bat)%)")
                 if !lowBatteryAlertedIDs.contains(dev.id) {
                     lowBatteryAlertedIDs.insert(dev.id)
-                    connectionEvents.insert(
-                        ConnectionEvent(deviceName: dev.name, kind: .info, detail: tr("log.lowBattery", bat)),
-                        at: 0
+                    deviceStore.appendEvent(
+                        ConnectionEvent(deviceName: dev.name, kind: .info, detail: tr("log.lowBattery", bat))
                     )
                     sendLowBatteryNotification(deviceName: dev.name, percent: bat)
                 }
             } else if bat > settings.lowBatteryAlertThreshold + 5 {
                 lowBatteryAlertedIDs.remove(dev.id)
                 if lowBatteryBannerDevice?.hasPrefix(dev.name) == true {
-                    lowBatteryBannerDevice = nil
+                    deviceStore.setLowBatteryBanner(nil)
                 }
             }
         }
@@ -348,7 +337,7 @@ final class AppViewModel: ObservableObject {
     }
 
     func clearEvents() {
-        connectionEvents.removeAll()
+        deviceStore.clearEvents()
     }
 
     func copyDiagnosticsDumpToClipboard() {
@@ -716,9 +705,8 @@ final class AppViewModel: ObservableObject {
                 try SMAppService.mainApp.unregister()
             }
         } catch {
-            connectionEvents.insert(
-                ConnectionEvent(deviceName: "Autostart", kind: .info, detail: error.localizedDescription),
-                at: 0
+            deviceStore.appendEvent(
+                ConnectionEvent(deviceName: "Autostart", kind: .info, detail: error.localizedDescription)
             )
         }
     }
