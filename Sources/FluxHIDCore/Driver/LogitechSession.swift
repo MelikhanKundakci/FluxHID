@@ -47,7 +47,7 @@ final class LogitechSession {
         let candidates = candidateIndexes
 
         if fullScan {
-            let found = channel.scanPresence(candidates, timeout: 1.3)
+            let found = channel.scanPresence(candidates, timeout: 2.5)
             if !found.isEmpty {
                 for index in candidates {
                     if found.contains(index) {
@@ -66,7 +66,7 @@ final class LogitechSession {
         } else if !presentIndexes.isEmpty {
             // Cheap refresh of known devices (short window, burst).
             let known = Array(presentIndexes)
-            let found = channel.scanPresence(known, timeout: 0.6)
+            let found = channel.scanPresence(known, timeout: 1.5)
             for index in known where !found.contains(index) {
                 let misses = (missCounts[index] ?? 0) + 1
                 missCounts[index] = misses
@@ -115,7 +115,7 @@ final class LogitechSession {
             featureIndex: 0x00,
             functionID: 0,
             parameters: [UInt8(feature.rawValue & 0xFF), UInt8(feature.rawValue >> 8)],
-            timeout: 0.9
+            timeout: 2.5
         )
         guard let response, let index = HIDPPProtocol.featureIndex(fromRootResponse: response) else {
             return nil
@@ -131,7 +131,7 @@ final class LogitechSession {
             deviceIndex: index,
             featureIndex: feature,
             functionID: 0,
-            timeout: 0.9
+            timeout: 2.5
         ), let count = countResponse.parameters.first, count > 0 else {
             return nil
         }
@@ -144,7 +144,7 @@ final class LogitechSession {
                 featureIndex: feature,
                 functionID: 1,
                 parameters: [offset],
-                timeout: 0.9
+                timeout: 2.5
             ), let text = HIDPPProtocol.parseDeviceNameChunk(chunk) else {
                 break
             }
@@ -159,12 +159,12 @@ final class LogitechSession {
 
     private func battery(index: UInt8) -> HIDPPProtocol.BatteryReading? {
         if let feature = featureIndex(.batteryUnified, deviceIndex: index),
-           let response = channel.request(deviceIndex: index, featureIndex: feature, functionID: 1, timeout: 0.9),
+           let response = channel.request(deviceIndex: index, featureIndex: feature, functionID: 1, timeout: 2.5),
            let reading = HIDPPProtocol.parseUnifiedBattery(response) {
             return reading
         }
         if let feature = featureIndex(.batteryStatus, deviceIndex: index),
-           let response = channel.request(deviceIndex: index, featureIndex: feature, functionID: 0, timeout: 0.9),
+           let response = channel.request(deviceIndex: index, featureIndex: feature, functionID: 0, timeout: 2.5),
            let reading = HIDPPProtocol.parseLegacyBattery(response) {
             return reading
         }

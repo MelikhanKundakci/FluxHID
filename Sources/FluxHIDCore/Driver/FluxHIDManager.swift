@@ -176,6 +176,11 @@ public final class FluxHIDManager: @unchecked Sendable {
     private var fastLogitechProbeWorkItem: DispatchWorkItem?
     private var rgbTimer: DispatchSourceTimer?
     private let workQueue = DispatchQueue(label: "dev.fluxhid.hid.work", qos: .utility)
+    /// Logitech HID++ probes run on their own queue: Bolt receivers answer
+    /// with several seconds of latency, which must never block Bragi I/O.
+    private let logitechQueue = DispatchQueue(label: "dev.fluxhid.logitech.work", qos: .utility)
+    private var logitechProbeTimer: DispatchSourceTimer?
+    private var logitechDeviceCache: [String: [LogitechSession.DeviceInfo]] = [:]
 
     private var currentPollInterval: Int = 30
     private var currentDevices: [PeripheralState] = []
@@ -233,6 +238,7 @@ public final class FluxHIDManager: @unchecked Sendable {
 
         startPollingTimer(intervalSeconds: currentPollInterval)
         startMouseDPISyncTimer()
+        startLogitechProbeTimer()
         registerPowerObservers()
     }
 
@@ -242,6 +248,8 @@ public final class FluxHIDManager: @unchecked Sendable {
 
         pollTimer?.cancel()
         pollTimer = nil
+        logitechProbeTimer?.cancel()
+        logitechProbeTimer = nil
         dpiSyncTimer?.cancel()
         dpiSyncTimer = nil
         fastDPIProbeWorkItem?.cancel()
@@ -809,6 +817,43 @@ public final class FluxHIDManager: @unchecked Sendable {
         pollTimer = timer
     }
 
+    private func startLogitechProbeTimer() {
+        logitechProbeTimer?.cancel()
+        let timer = DispatchSource.makeTimerSource(queue: logitechQueue)
+        timer.schedule(deadline: .now() + .seconds(2), repeating: .seconds(10))
+        timer.setEventHandler { [weak self] in
+            self?.probeLogitechSessions()
+        }
+        timer.resume()
+        logitechProbeTimer = timer
+    }
+
+    /// Slow-path Logitech probe on its own queue; results are cached and the
+    /// normal device snapshot is rebuilt afterwards (fast).
+    private func probeLogitechSessions() {
+        channelsLock.lock()
+        let sessions = Array(logitechSessions.values)
+        channelsLock.unlock()
+        guard !sessions.isEmpty else { return }
+
+        var cache: [String: [LogitechSession.DeviceInfo]] = [:]
+        for session in sessions {
+            cache[session.descriptor.groupKey] = session.probe()
+        }
+        channelsLock.lock()
+        logitechDeviceCache = cache
+        channelsLock.unlock()
+        workQueue.async { [weak self] in
+            self?.probeAllChannels(fullMetadata: false)
+        }
+    }
+
+    private func scheduleLogitechSlowProbe() {
+        logitechQueue.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+            self?.probeLogitechSessions()
+        }
+    }
+
     private func startMouseDPISyncTimer() {
         dpiSyncTimer?.cancel()
         let timer = DispatchSource.makeTimerSource(queue: workQueue)
@@ -938,9 +983,7 @@ public final class FluxHIDManager: @unchecked Sendable {
                     kind: .connected,
                     detail: String(format: "Logitech HID++ interface (page 0x%04X)", desc.primaryUsagePage)
                 )
-                workQueue.async { [weak self] in
-                    self?.probeAllChannels(fullMetadata: true)
-                }
+                scheduleLogitechSlowProbe()
                 return
             }
         }
@@ -1046,6 +1089,7 @@ public final class FluxHIDManager: @unchecked Sendable {
                 if let channel = logitechChannels[entry.key], channel.detachDevice(device) {
                     logitechChannels.removeValue(forKey: entry.key)
                     logitechSessions.removeValue(forKey: entry.key)
+                    logitechDeviceCache.removeValue(forKey: entry.key)
                     groupKeyDevices.removeValue(forKey: entry.key)
                     removedName = channel.groupKey
                 }
@@ -1231,10 +1275,11 @@ public final class FluxHIDManager: @unchecked Sendable {
         // Logitech HID++ devices (Bolt/Unifying receivers and direct pairs).
         channelsLock.lock()
         let logitechSessionsSnapshot = logitechSessions
+        let logitechCacheSnapshot = logitechDeviceCache
         channelsLock.unlock()
 
         for (groupKey, session) in logitechSessionsSnapshot {
-            let infos = session.probe()
+            let infos = logitechCacheSnapshot[groupKey] ?? []
             guard !infos.isEmpty || session.isReceiverLike else { continue }
             activeGroupKeys.insert(groupKey)
             let descriptor = session.descriptor

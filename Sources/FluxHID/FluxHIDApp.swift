@@ -29,6 +29,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var cancellables = Set<AnyCancellable>()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        if viewModel == nil {
+            viewModel = AppViewModel()
+        }
         setupStatusItem()
     }
 
@@ -155,22 +158,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 }
 
 @main
-struct FluxHIDApp: App {
-    @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
-    @StateObject private var viewModel: AppViewModel
-
-    init() {
-        let store = AppViewModel()
-        _viewModel = StateObject(wrappedValue: store)
-        appDelegate.viewModel = store
-    }
-
-    var body: some Scene {
-        // Menu bar + dashboard are managed by AppDelegate (custom status
-        // item panel without the system MenuBarExtra gap). This Settings
-        // scene only satisfies the SwiftUI App requirement.
-        Settings {
-            EmptyView()
-        }
+enum FluxHIDMain {
+    /// Manual NSApplication entry point: a SwiftUI `App` with only a
+    /// Settings scene creates an empty default window on launch (the gray
+    /// window seen on first start). Menu bar, panel and dashboard are all
+    /// managed by `AppDelegate`.
+    static func main() {
+        let application = NSApplication.shared
+        let delegate = AppDelegate()
+        application.delegate = delegate
+        application.setActivationPolicy(.regular)
+        application.run()
     }
 }
