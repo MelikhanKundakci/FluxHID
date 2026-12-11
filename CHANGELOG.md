@@ -44,6 +44,9 @@
 - Open the Bragi **Usage 2 notification interface** that was previously
   treated as passive: the extra mouse buttons now arrive as vendor
   button events and can be detected/assigned like any other button.
+- Corsair mice are put into **software mode on startup** (with the 15 s
+  keep-alive). Hardware mode keeps the extra buttons firmware-local, so
+  they produced no events after a restart.
 - Corsair applies DPI writes only in software mode. DPI changes now
   switch the device to software mode, send a 15 s keep-alive, and are
   restored to hardware mode on quit (before, writes were acknowledged

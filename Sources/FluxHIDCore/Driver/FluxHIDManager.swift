@@ -1191,6 +1191,32 @@ public final class FluxHIDManager: @unchecked Sendable {
         channelsLock.unlock()
     }
 
+    /// Corsair mice only deliver their extra/vendor buttons while the host
+    /// drives them in software mode; hardware mode keeps those buttons
+    /// firmware-local (DPI/profile) and sends no button events.
+    private func ensureSoftwareModeForBragiMice(_ devices: [PeripheralState]) {
+        for device in devices where device.kind == .mouse && device.protocolKind == .bragi {
+            channelsLock.lock()
+            let alreadyManaged = softwareModeDeviceIDs.contains(device.id)
+            channelsLock.unlock()
+            guard !alreadyManaged, let channel = channel(for: device.dongleKey) else { continue }
+            onSuppressMouseButtons?(2.0)
+            let framing = channel.detectedFraming ?? .standard
+            _ = session(for: channel).setProperty(
+                childId: device.childId,
+                property: BragiProtocol.Property.mode,
+                value: DeviceMode.software.rawValue,
+                framing: framing
+            )
+            markSoftwareMode(device)
+            logEvent(
+                deviceName: device.name,
+                kind: .info,
+                detail: "Software mode (vendor buttons)"
+            )
+        }
+    }
+
     private func startSmartShiftSyncTimer() {
         smartShiftSyncTimer?.cancel()
         let timer = DispatchSource.makeTimerSource(queue: logitechQueue)
@@ -1825,6 +1851,8 @@ public final class FluxHIDManager: @unchecked Sendable {
             }
             return lhs.name < rhs.name
         }
+
+        ensureSoftwareModeForBragiMice(discovered)
 
         let warnings = detectUSBHubWarnings(from: discovered)
 
