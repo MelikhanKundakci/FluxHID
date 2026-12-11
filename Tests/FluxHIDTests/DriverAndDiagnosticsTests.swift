@@ -33,6 +33,40 @@ final class DriverAndDiagnosticsTests: XCTestCase {
         XCTAssertEqual(described.kind, .mouse)
     }
 
+    func testUsagePageMatchingAndCriteria() {
+        // Phase 5a: supportedUsagePages is actually consulted now.
+        let registry = DriverRegistry()
+        let corsairPageDriver = registry.driver(forVendorID: corsairVendorID, productID: 0x2B32, usagePage: bragiUsagePage)
+        XCTAssertNotNil(corsairPageDriver)
+        XCTAssertEqual(corsairPageDriver?.driverID, "dev.fluxhid.driver.corsair-bragi")
+
+        // Unknown page for a known VID must not claim the endpoint.
+        let unknownPageDriver = registry.driver(forVendorID: corsairVendorID, productID: 0x2B32, usagePage: 0xFF43)
+        XCTAssertNil(unknownPageDriver)
+
+        // Criteria cover Corsair pages; Mock (0xFF00) adds its own when registered.
+        let criteriaBefore = registry.allMatchingCriteria
+        XCTAssertTrue(criteriaBefore.contains { $0.vendorID == corsairVendorID && $0.usagePage == bragiUsagePage })
+        registry.register(MockVendorDriver())
+        XCTAssertTrue(registry.allMatchingCriteria.contains { $0.vendorID == 0x046D && $0.usagePage == 0xFF00 })
+
+        let mock = MockVendorDriver()
+        XCTAssertTrue(mock.claimsControlEndpoint(usagePage: 0xFF00, usage: 1) == false, "Mock must not claim Bragi control page")
+        XCTAssertTrue(CorsairBragiDriver().claimsControlEndpoint(usagePage: bragiUsagePage, usage: 1))
+    }
+
+    func testCatalogKeyedByVIDPIDNoCrossVendorCollision() {
+        // A Logitech VID with a Corsair PID must NOT resolve to the Corsair
+        // catalog entry (the old PID-only dictionary would collide).
+        let corsairEntry = KnownHIDDevice.lookup(vid: corsairVendorID, pid: 0x2B32)
+        XCTAssertEqual(corsairEntry.name, "CORSAIR IRONCLAW RGB WIRELESS SE")
+
+        let alien = KnownHIDDevice.lookup(vid: 0x046D, pid: 0x2B32, fallbackName: "Some Logitech Mouse")
+        XCTAssertNotEqual(alien.name, corsairEntry.name)
+        XCTAssertEqual(alien.vid, 0x046D)
+        XCTAssertEqual(alien.kind, .mouse) // name heuristic fallback still works
+    }
+
     func testDiagnosticsMarkdownReportAnonymizesSerials() {
         let mouse = PeripheralState(
             id: "2B32:1",

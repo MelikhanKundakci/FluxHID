@@ -204,7 +204,7 @@ struct KeyboardView: View {
                         Spacer()
                     }
 
-                    if kb.protocolKind == .bragi && kb.capabilities.supportsPollingRate {
+                    if kb.capabilities.supportsPollingRate {
                         HStack {
                             Text(viewModel.tr("kb.pollingRate"))
                             Spacer()

@@ -209,7 +209,7 @@ struct LightingView: View {
                         }
                         .buttonStyle(.borderedProminent)
                         .controlSize(.small)
-                        .disabled(device.protocolKind != .bragi)
+                        .disabled(!(device.capabilities.supportsRGB || device.capabilities.supportsBrightness))
                     }
                     .padding(10)
                     .background(.quaternary.opacity(0.32), in: RoundedRectangle(cornerRadius: 8))

@@ -1,13 +1,56 @@
 import Foundation
 
+/// IOKit matching criteria for one driver: vendor + usage page (+ optional usage).
+/// Built into matching dictionaries by the manager (Phase 5a: `supportedUsagePages`
+/// is now actually consulted).
+public struct DriverMatchingCriteria: Hashable, Sendable {
+    public var vendorID: UInt16
+    public var usagePage: UInt32
+    public var usage: UInt32?
+
+    public init(vendorID: UInt16, usagePage: UInt32, usage: UInt32? = nil) {
+        self.vendorID = vendorID
+        self.usagePage = usagePage
+        self.usage = usage
+    }
+}
+
 /// Extensible hardware driver contract allowing FluxHID to support additional peripheral brands cleanly.
+///
+/// Identification only (Phase 5a): transport/probe/codec live in a session
+/// class per vendor (pattern: `BragiSession`). Capability methods are
+/// deliberately NOT defined here — they are derived in Phase 7 from the
+/// real Bragi + HID++ pair (Rule of Three).
 public protocol PeripheralDriver: AnyObject, Sendable {
     var driverID: String { get }
     var displayName: String { get }
     var supportedVendorIDs: Set<UInt16> { get }
     var supportedUsagePages: Set<UInt32> { get }
+    /// IOKit matching criteria (VID + usage page [+ usage]) for discovery.
+    var matchingCriteria: [DriverMatchingCriteria] { get }
+
     func matches(vendorID: UInt16, productID: UInt16) -> Bool
+    func matches(vendorID: UInt16, productID: UInt16, usagePage: UInt32) -> Bool
+    /// Whether this driver claims control of the endpoint (Usage 1 command
+    /// interface) vs. merely naming it. Default: Bragi page only.
+    func claimsControlEndpoint(usagePage: UInt32, usage: UInt32) -> Bool
     func describeDevice(vendorID: UInt16, productID: UInt16, fallbackName: String?) -> KnownHIDDevice
+}
+
+extension PeripheralDriver {
+    public func matches(vendorID: UInt16, productID: UInt16, usagePage: UInt32) -> Bool {
+        matches(vendorID: vendorID, productID: productID) && supportedUsagePages.contains(usagePage)
+    }
+
+    public func claimsControlEndpoint(usagePage: UInt32, usage: UInt32) -> Bool {
+        usagePage == bragiUsagePage
+    }
+
+    public var matchingCriteria: [DriverMatchingCriteria] {
+        supportedVendorIDs.sorted().flatMap { vid in
+            supportedUsagePages.sorted().map { DriverMatchingCriteria(vendorID: vid, usagePage: $0) }
+        }
+    }
 }
 
 /// Built-in Corsair Bragi (`0xFF42`), K65 PLUS (`0x6D60`), and Legacy NXP (`0xFFC2`/`0xFF00`) driver descriptor.
@@ -19,8 +62,20 @@ public final class CorsairBragiDriver: PeripheralDriver, @unchecked Sendable {
 
     public init() {}
 
+    public var matchingCriteria: [DriverMatchingCriteria] {
+        supportedUsagePages.sorted().map { DriverMatchingCriteria(vendorID: corsairVendorID, usagePage: $0) }
+    }
+
     public func matches(vendorID: UInt16, productID: UInt16) -> Bool {
         vendorID == corsairVendorID
+    }
+
+    public func matches(vendorID: UInt16, productID: UInt16, usagePage: UInt32) -> Bool {
+        vendorID == corsairVendorID && supportedUsagePages.contains(usagePage)
+    }
+
+    public func claimsControlEndpoint(usagePage: UInt32, usage: UInt32) -> Bool {
+        usagePage == bragiUsagePage
     }
 
     public func describeDevice(vendorID: UInt16, productID: UInt16, fallbackName: String?) -> KnownHIDDevice {
@@ -63,10 +118,27 @@ public final class DriverRegistry: @unchecked Sendable {
         return vids.sorted()
     }
 
+    /// Union of matching criteria across all registered drivers (Phase 5a).
+    public var allMatchingCriteria: [DriverMatchingCriteria] {
+        lock.lock()
+        defer { lock.unlock() }
+        var criteria = Set<DriverMatchingCriteria>()
+        for driver in drivers {
+            criteria.formUnion(driver.matchingCriteria)
+        }
+        return criteria.sorted { ($0.vendorID, $0.usagePage) < ($1.vendorID, $1.usagePage) }
+    }
+
     public func driver(forVendorID vendorID: UInt16, productID: UInt16) -> PeripheralDriver? {
         lock.lock()
         defer { lock.unlock() }
         return drivers.first { $0.matches(vendorID: vendorID, productID: productID) }
+    }
+
+    public func driver(forVendorID vendorID: UInt16, productID: UInt16, usagePage: UInt32) -> PeripheralDriver? {
+        lock.lock()
+        defer { lock.unlock() }
+        return drivers.first { $0.matches(vendorID: vendorID, productID: productID, usagePage: usagePage) }
     }
 
     public func describeDevice(vendorID: UInt16, productID: UInt16, fallbackName: String?) -> KnownHIDDevice {

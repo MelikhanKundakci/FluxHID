@@ -96,6 +96,16 @@ public struct DeviceCapabilities: Equatable, Sendable {
     }
 }
 
+/// Composite catalog key (vendor + product). Replaces the old PID-only
+/// dictionary (Phase 5a) so e.g. a Logitech PID can never collide with a
+/// Corsair entry sharing the same product ID.
+public struct VIDPID: Hashable, Sendable {
+    public let vid: UInt16
+    public let pid: UInt16
+    public init(vid: UInt16, pid: UInt16) { self.vid = vid; self.pid = pid }
+    public init(_ device: KnownHIDDevice) { self.vid = device.vid; self.pid = device.pid }
+}
+
 /// Known USB product catalog entry.
 public struct KnownHIDDevice: Sendable, Equatable {
     public let vid: UInt16
@@ -134,7 +144,7 @@ public struct KnownHIDDevice: Sendable, Equatable {
     }
 
     /// Registry of known Corsair receivers, mice, keyboards, headsets, and accessories.
-    public static let catalog: [UInt16: KnownHIDDevice] = {
+    public static let catalog: [VIDPID: KnownHIDDevice] = {
         let entries: [KnownHIDDevice] = [
             // Wireless Receivers / Dongles
             KnownHIDDevice(pid: 0x2B00, name: "CORSAIR SLIPSTREAM WIRELESS USB Receiver", kind: .dongle, supportsDPI: false, supportsLighting: false),
@@ -244,9 +254,9 @@ public struct KnownHIDDevice: Sendable, Equatable {
             KnownHIDDevice(pid: 0x1B9B, name: "CORSAIR MM700 RGB", kind: .accessory, ledZoneCount: 3),
             KnownHIDDevice(pid: 0x0A34, name: "CORSAIR ST100 RGB", kind: .accessory, ledZoneCount: 9),
         ]
-        var dict: [UInt16: KnownHIDDevice] = [:]
+        var dict: [VIDPID: KnownHIDDevice] = [:]
         for entry in entries {
-            dict[entry.pid] = entry
+            dict[VIDPID(entry)] = entry
         }
         return dict
     }()
@@ -258,7 +268,7 @@ public struct KnownHIDDevice: Sendable, Equatable {
 
     /// Looks up a known device by PID, returning a generic fallback if unknown.
     public static func lookup(vid: UInt16 = corsairVendorID, pid: UInt16, fallbackName: String? = nil) -> KnownHIDDevice {
-        if vid == corsairVendorID, let found = catalog[pid] {
+        if let found = catalog[VIDPID(vid: vid, pid: pid)] {
             return found
         }
         let name = fallbackName ?? String(format: "HID Device (0x%04X)", pid)

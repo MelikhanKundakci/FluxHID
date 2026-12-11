@@ -197,7 +197,12 @@ public final class FluxHIDManager: @unchecked Sendable {
     private var sleepObserver: NSObjectProtocol?
     private var wakeObserver: NSObjectProtocol?
 
-    public init() {}
+    /// Driver registry (Phase 5a): injectable for tests; defaults to shared.
+    public let registry: DriverRegistry
+
+    public init(registry: DriverRegistry = .shared) {
+        self.registry = registry
+    }
 
     deinit {
         stop()
@@ -284,7 +289,7 @@ public final class FluxHIDManager: @unchecked Sendable {
     // MARK: - Hardware Commands
 
     public func setDPI(device: PeripheralState, dpiX: Int, dpiY: Int? = nil) {
-        guard device.protocolKind == .bragi else { return }
+        guard device.capabilities.supportsDPI else { return }
         let clampedX = UInt16(min(18000, max(200, dpiX)))
         let clampedY = UInt16(min(18000, max(200, dpiY ?? dpiX)))
         workQueue.async { [weak self] in
@@ -297,7 +302,7 @@ public final class FluxHIDManager: @unchecked Sendable {
     }
 
     public func setDPIStage(device: PeripheralState, stageIndex: Int, stage: DPIStageConfig) {
-        guard device.protocolKind == .bragi else { return }
+        guard device.capabilities.supportsDPI else { return }
         let clampedStage = UInt16(min(5, max(0, stageIndex)))
         let x = UInt16(min(18000, max(200, stage.dpiX)))
         let y = UInt16(min(18000, max(200, stage.linkXY ? stage.dpiX : stage.dpiY)))
@@ -326,7 +331,7 @@ public final class FluxHIDManager: @unchecked Sendable {
     }
 
     public func setPollingRate(device: PeripheralState, rate: PollingRate) {
-        guard device.protocolKind == .bragi else { return }
+        guard device.capabilities.supportsPollingRate || device.capabilities.supportsDPI else { return }
         workQueue.async { [weak self] in
             guard let self, let channel = self.channel(for: device.dongleKey) else { return }
             let framing = channel.detectedFraming ?? .standard
@@ -344,7 +349,7 @@ public final class FluxHIDManager: @unchecked Sendable {
     }
 
     public func setSleepTimeout(device: PeripheralState, minutes: Int) {
-        guard device.protocolKind == .bragi else { return }
+        guard device.capabilities.supportsSleepTimer || device.capabilities.supportsDPI else { return }
         let clamped = UInt16(min(120, max(0, minutes)))
         workQueue.async { [weak self] in
             guard let self, let channel = self.channel(for: device.dongleKey) else { return }
@@ -355,7 +360,7 @@ public final class FluxHIDManager: @unchecked Sendable {
     }
 
     public func setAngleSnapping(device: PeripheralState, enabled: Bool) {
-        guard device.protocolKind == .bragi else { return }
+        guard device.capabilities.supportsAngleSnapping || device.capabilities.supportsDPI else { return }
         workQueue.async { [weak self] in
             guard let self, let channel = self.channel(for: device.dongleKey) else { return }
             let framing = channel.detectedFraming ?? .standard
@@ -365,7 +370,7 @@ public final class FluxHIDManager: @unchecked Sendable {
     }
 
     public func setBrightness(device: PeripheralState, percent: Int) {
-        guard device.protocolKind == .bragi else { return }
+        guard device.capabilities.supportsBrightness || device.capabilities.supportsRGB else { return }
         let clamped = min(100, max(0, percent))
         let bragiValue = UInt16(clamped * 10)
         workQueue.async { [weak self] in
@@ -381,7 +386,7 @@ public final class FluxHIDManager: @unchecked Sendable {
     }
 
     public func setDeviceMode(device: PeripheralState, mode: DeviceMode) {
-        guard device.protocolKind == .bragi else { return }
+        guard device.protocolKind == .bragi else { return } // DeviceMode is a Bragi wire concept (see ARCHITECTURE)
         workQueue.async { [weak self] in
             guard let self, let channel = self.channel(for: device.dongleKey) else { return }
             let framing = channel.detectedFraming ?? .standard
@@ -690,6 +695,26 @@ public final class FluxHIDManager: @unchecked Sendable {
         }
     }
 
+    /// IOKit matching dictionaries from registry criteria (VID + usage page
+    /// [+ usage]) — Phase 5a. Falls back to VID-only if a driver declares no
+    /// criteria, so existing drivers keep discovering identically.
+    private func registryMatchingDictionaries() -> [CFDictionary] {
+        let criteria = registry.allMatchingCriteria
+        guard !criteria.isEmpty else {
+            return registry.allSupportedVendorIDs.map { [kIOHIDVendorIDKey: Int($0)] as CFDictionary }
+        }
+        return criteria.map { c in
+            var dict: [String: Any] = [
+                kIOHIDVendorIDKey: Int(c.vendorID),
+                kIOHIDPrimaryUsagePageKey: Int(c.usagePage),
+            ]
+            if let usage = c.usage {
+                dict[kIOHIDPrimaryUsageKey] = Int(usage)
+            }
+            return dict as CFDictionary
+        }
+    }
+
     private func runHIDLoop(ready: DispatchSemaphore) {
         guard let rl = CFRunLoopGetCurrent() else {
             ready.signal()
@@ -700,9 +725,7 @@ public final class FluxHIDManager: @unchecked Sendable {
         let mgr = IOHIDManagerCreate(kCFAllocatorDefault, IOOptionBits(kIOHIDOptionsTypeNone))
         hidManager = mgr
 
-        let vendorDictionaries = DriverRegistry.shared.allSupportedVendorIDs.map { vid in
-            [kIOHIDVendorIDKey: Int(vid)] as CFDictionary
-        }
+        let vendorDictionaries = registryMatchingDictionaries()
         IOHIDManagerSetDeviceMatchingMultiple(mgr, vendorDictionaries as CFArray)
 
         let context = Unmanaged.passUnretained(self).toOpaque()
@@ -810,9 +833,12 @@ public final class FluxHIDManager: @unchecked Sendable {
         let ptr = Unmanaged.passUnretained(device).toOpaque()
         let groupKey = desc.groupKey
 
-        guard desc.primaryUsagePage == bragiUsagePage else {
+        let claimingDriver = registry.driver(forVendorID: desc.vendorID, productID: desc.productID, usagePage: desc.primaryUsagePage)
+        let claimsControl = claimingDriver?.claimsControlEndpoint(usagePage: desc.primaryUsagePage, usage: desc.primaryUsage) ?? false
+        guard claimsControl else {
             let isPassiveRelevant = legacyNXPUsagePages.contains(desc.primaryUsagePage)
                 || (desc.primaryUsagePage == 0x01 && (desc.primaryUsage == 2 || desc.primaryUsage == 6))
+                || claimingDriver != nil
             if isPassiveRelevant {
                 channelsLock.lock()
                 if passiveDescriptors[groupKey] == nil || legacyNXPUsagePages.contains(desc.primaryUsagePage) {
@@ -927,7 +953,7 @@ public final class FluxHIDManager: @unchecked Sendable {
         for channel in channelList {
             guard let desc = channel.primaryDescriptor, channel.hasCommandEndpoint else { continue }
             activeGroupKeys.insert(desc.groupKey)
-            let known = DriverRegistry.shared.describeDevice(vendorID: desc.vendorID, productID: desc.productID, fallbackName: desc.productName)
+            let known = registry.describeDevice(vendorID: desc.vendorID, productID: desc.productID, fallbackName: desc.productName)
             let framing = session(for: channel).ensureFraming()
 
             let bitfieldRes = session(for: channel).getProperty(childId: 0, property: BragiProtocol.Property.subdeviceBitfield, framing: framing)
@@ -1032,7 +1058,7 @@ public final class FluxHIDManager: @unchecked Sendable {
         }
 
         for (groupKey, desc) in passiveList where !activeGroupKeys.contains(groupKey) {
-            let known = DriverRegistry.shared.describeDevice(vendorID: desc.vendorID, productID: desc.productID, fallbackName: desc.productName)
+            let known = registry.describeDevice(vendorID: desc.vendorID, productID: desc.productID, fallbackName: desc.productName)
             var inferredKind = known.kind
             if inferredKind == .unknown {
                 if desc.primaryUsage == 2 { inferredKind = .mouse }
@@ -1093,7 +1119,7 @@ public final class FluxHIDManager: @unchecked Sendable {
             return nil
         }
 
-        var known = DriverRegistry.shared.describeDevice(vendorID: vid, productID: pid, fallbackName: childId == 0 ? dongleDesc.productName : nil)
+        var known = registry.describeDevice(vendorID: vid, productID: pid, fallbackName: childId == 0 ? dongleDesc.productName : nil)
         let batLevelRes = session(for: channel).getProperty(childId: childId, property: BragiProtocol.Property.batteryLevel, framing: framing)
         let batStatusRes = session(for: channel).getProperty(childId: childId, property: BragiProtocol.Property.batteryStatus, framing: framing)
         let pollRateRes = session(for: channel).getProperty(childId: childId, property: BragiProtocol.Property.pollRate, framing: framing)

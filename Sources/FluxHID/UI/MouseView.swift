@@ -79,7 +79,7 @@ struct MouseView: View {
                         }
                     }
 
-                    if mouse.protocolKind == .bragi {
+                    if mouse.capabilities.supportsDPI || mouse.capabilities.supportsPollingRate || mouse.capabilities.supportsAngleSnapping {
                         if mouse.capabilities.supportsDPI && !viewModel.activeProfile.dpiStages.isEmpty {
                             dpiStagesEditor(mouse: mouse)
                         }
