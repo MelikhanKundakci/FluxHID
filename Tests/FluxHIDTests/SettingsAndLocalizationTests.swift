@@ -252,4 +252,24 @@ final class SettingsAndLocalizationTests: XCTestCase {
         )
     }
 
+    func testPerDeviceSniperDPI() {
+        var profile = DeviceProfile(name: "Multi", sniperDPI: 400)
+        profile.setSniperDPI(800, forKey: "device-a")
+
+        XCTAssertEqual(profile.sniperDPI(forKey: "device-a"), 800)
+        XCTAssertEqual(profile.sniperDPI(forKey: "device-b"), 400)
+        XCTAssertEqual(profile.sniperDPI(forKey: nil), 400)
+    }
+
+    func testPerDeviceSniperSurvivesCodableAndSanitize() throws {
+        var profile = DeviceProfile(name: "Multi")
+        profile.setSniperDPI(99_999, forKey: "device-a")
+        profile.sanitize()
+        XCTAssertEqual(profile.sniperDPI(forKey: "device-a"), 18_000)
+
+        let data = try JSONEncoder().encode(profile)
+        let decoded = try JSONDecoder().decode(DeviceProfile.self, from: data)
+        XCTAssertEqual(decoded.deviceSniperDPI, profile.deviceSniperDPI)
+    }
+
 }

@@ -234,13 +234,13 @@ struct MouseView: View {
                         .font(.callout)
                     Slider(
                         value: Binding(
-                            get: { Double(viewModel.activeProfile.sniperDPI) },
-                            set: { value in viewModel.mutateActiveProfile { $0.sniperDPI = Int(value) } }
+                            get: { Double(viewModel.sniperDPI(for: mouse)) },
+                            set: { value in viewModel.setSniperDPI(Int(value), for: mouse) }
                         ),
                         in: 200...3200,
                         step: 50
                     )
-                    Text("\(viewModel.activeProfile.sniperDPI) DPI")
+                    Text("\(viewModel.sniperDPI(for: mouse)) DPI")
                         .font(.callout.monospacedDigit())
                         .frame(width: 80, alignment: .trailing)
                 }
@@ -476,38 +476,11 @@ struct MouseView: View {
             HStack {
                 Text(title)
                 Spacer()
-                Picker("", selection: Binding(
-                    get: { selectionKey(for: binding.wrappedValue) },
-                    set: { key in
-                        if key.hasPrefix("macro:"), let id = UUID(uuidString: String(key.dropFirst(6))) {
-                            binding.wrappedValue = MouseButtonBinding(action: .passthrough, macroID: id)
-                        } else if let action = MouseButtonAction(rawValue: key) {
-                            var updated = binding.wrappedValue
-                            updated.action = action
-                            updated.macroID = nil
-                            if action != .customShortcut { updated.shortcut = nil }
-                            if action != .openTarget { updated.openTarget = nil }
-                            binding.wrappedValue = updated
-                        }
-                    }
-                )) {
-                    ForEach(ActionCategory.allCases) { category in
-                        Section(category.title(viewModel.settings.language)) {
-                            ForEach(MouseButtonAction.allCases.filter { category.contains($0) }) { action in
-                                Text(action.displayName(in: viewModel.settings.language))
-                                    .tag(action.rawValue)
-                            }
-                        }
-                    }
-                    if !viewModel.settings.macros.isEmpty {
-                        Divider()
-                        ForEach(viewModel.settings.macros) { macro in
-                            Text("Macro: \(macro.name)")
-                                .tag("macro:\(macro.id.uuidString)")
-                        }
-                    }
-                }
-                .labelsHidden()
+                MouseActionPicker(
+                    binding: binding,
+                    language: viewModel.settings.language,
+                    macros: viewModel.settings.macros
+                )
                 .frame(maxWidth: 260)
             }
 
@@ -550,52 +523,22 @@ struct MouseView: View {
                     .buttonStyle(.bordered)
                     .controlSize(.small)
                 }
+                if let target = binding.wrappedValue.openTarget, !target.isEmpty,
+                   !isValidOpenTarget(target) {
+                    Label(viewModel.tr("mouse.openTargetInvalid"), systemImage: "exclamationmark.triangle.fill")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                }
             }
         }
     }
 
-    private enum ActionCategory: String, CaseIterable, Identifiable {
-        case custom
-        case navigation
-        case system
-        case media
-        case windows
-        case editing
-        case fluxhid
-
-        var id: String { rawValue }
-
-        func title(_ language: AppLanguage) -> String {
-            L10n.tr("mouseCategory.\(rawValue)", lang: language)
-        }
-
-        func contains(_ action: MouseButtonAction) -> Bool {
-            switch self {
-            case .custom:
-                return action == .customShortcut || action == .openTarget
-            case .navigation:
-                return [.passthrough, .nativeSwipeBack, .nativeSwipeForward, .browserBack, .browserForward,
-                        .missionControl, .appExpose, .spaceLeft, .spaceRight, .showDesktop, .launchpad, .switchWindow].contains(action)
-            case .system:
-                return [.spotlight, .screenshotArea, .screenshotFull, .screenshotOptions, .lockScreen].contains(action)
-            case .media:
-                return [.playPause, .mute, .volumeUp, .volumeDown, .nextTrack, .previousTrack,
-                        .brightnessUp, .brightnessDown].contains(action)
-            case .windows:
-                return [.closeWindow, .quitApp, .fullscreen, .newTab, .reopenTab].contains(action)
-            case .editing:
-                return [.copy, .paste, .cut, .selectAll, .undo, .redo].contains(action)
-            case .fluxhid:
-                return [.sniperDPI, .dpiUp, .dpiDown, .dpiCycle, .nextProfile, .previousProfile].contains(action)
-            }
-        }
-    }
-
-    private func selectionKey(for binding: MouseButtonBinding) -> String {
-        if let macroID = binding.macroID {
-            return "macro:\(macroID.uuidString)"
-        }
-        return binding.action.rawValue
+    private func isValidOpenTarget(_ target: String) -> Bool {
+        if let url = URL(string: target), url.scheme != nil { return true }
+        let path = (target as NSString).expandingTildeInPath
+        if FileManager.default.fileExists(atPath: path) { return true }
+        if NSWorkspace.shared.urlForApplication(withBundleIdentifier: target) != nil { return true }
+        return FileManager.default.fileExists(atPath: "/Applications/\(target).app")
     }
 
     private func startShortcutRecording(for rowKey: String, binding: Binding<MouseButtonBinding>) {

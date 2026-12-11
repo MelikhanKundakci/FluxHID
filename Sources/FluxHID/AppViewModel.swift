@@ -255,6 +255,7 @@ final class AppViewModel: ObservableObject {
                     self.inputInterceptor.suppressMouseButtons(for: 2.5)
                 }
                 self.knownDeviceIDs = ids
+                self.migrateLegacyVendorBindings(for: updated)
                 self.flushPendingHardwareIfNeeded()
                 self.ensureDefaultMenuBarSelection(for: updated)
                 self.checkLowBattery(devices: updated)
@@ -529,7 +530,7 @@ final class AppViewModel: ObservableObject {
                 preSniperDPIs[mouse.id] = mouse.dpiX ?? dpiStages(for: mouse).first?.dpiX ?? 1600
             }
             for mouse in targets {
-                hidManager.setDPI(device: mouse, dpiX: activeProfile.sniperDPI)
+                hidManager.setDPI(device: mouse, dpiX: sniperDPI(for: mouse))
             }
         } else {
             for mouse in targets {
@@ -675,6 +676,14 @@ final class AppViewModel: ObservableObject {
     }
 
     /// DPI stages for a specific device (own override or the profile set).
+    func sniperDPI(for device: PeripheralState) -> Int {
+        activeProfile.sniperDPI(forKey: device.profileKey)
+    }
+
+    func setSniperDPI(_ value: Int, for device: PeripheralState) {
+        mutateActiveProfile { $0.setSniperDPI(value, forKey: device.profileKey) }
+    }
+
     func dpiStages(for device: PeripheralState) -> [DPIStageConfig] {
         activeProfile.dpiStages(forKey: device.profileKey)
     }
@@ -873,6 +882,29 @@ final class AppViewModel: ObservableObject {
         activeProfile.vendorBinding(for: key, deviceKey: device?.dongleKey)
     }
 
+    /// Copies legacy profile-wide vendor bindings into the matching device
+    /// once, so subsequent edits stay device-scoped.
+    private func migrateLegacyVendorBindings(for devices: [PeripheralState]) {
+        let candidates = devices.filter { $0.kind != .dongle && !migratedVendorDeviceKeys.contains($0.dongleKey) }
+        guard !candidates.isEmpty else { return }
+        var changed = false
+        var profile = activeProfile
+        for device in candidates {
+            let pid = String(format: "%04X", device.pid)
+            for (key, binding) in profile.vendorButtonBindings where key.contains(pid) {
+                if profile.deviceVendorButtonBindings[device.dongleKey]?[key] == nil {
+                    profile.setVendorBinding(binding, for: key, deviceKey: device.dongleKey)
+                    changed = true
+                }
+            }
+            migratedVendorDeviceKeys.insert(device.dongleKey)
+        }
+        if changed {
+            settings.activeProfile = profile
+            inputInterceptor.pushSnapshot(profile, macros: settings.macros)
+        }
+    }
+
     private func handleVendorButtonEvent(_ event: VendorButtonEvent) {
         if inputInterceptor.isMouseButtonGuardActive {
             return
@@ -986,6 +1018,7 @@ final class AppViewModel: ObservableObject {
             dpiStages: profile.dpiStages.map { DPIStageConfig(name: $0.name, dpiX: $0.dpiX, dpiY: $0.dpiY, linkXY: $0.linkXY, colorHex: $0.colorHex) },
             deviceDPIStages: profile.deviceDPIStages,
             sniperDPI: profile.sniperDPI,
+            deviceSniperDPI: profile.deviceSniperDPI,
             preferredPollingRate: profile.preferredPollingRate,
             angleSnapping: profile.angleSnapping,
             disableMouseAcceleration: profile.disableMouseAcceleration,
@@ -1058,6 +1091,7 @@ final class AppViewModel: ObservableObject {
                 dpiStages: imported.dpiStages,
                 deviceDPIStages: imported.deviceDPIStages,
                 sniperDPI: imported.sniperDPI,
+                deviceSniperDPI: imported.deviceSniperDPI,
                 preferredPollingRate: imported.preferredPollingRate,
                 angleSnapping: imported.angleSnapping,
                 disableMouseAcceleration: imported.disableMouseAcceleration,
@@ -1120,6 +1154,7 @@ final class AppViewModel: ObservableObject {
     private var pendingHardwareProfile: DeviceProfile?
     private var knownDeviceIDs: Set<String> = []
     private var vendorBurstStates: [String: (last: Date, count: Int, blockedUntil: Date)] = [:]
+    private var migratedVendorDeviceKeys: Set<String> = []
 
     /// Explicit commit-diff routing (Phase 4c-2). Replaces the old
     /// didSet firehose (full snapshot push on *any* change):
