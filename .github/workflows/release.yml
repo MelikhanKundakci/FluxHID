@@ -69,15 +69,20 @@ jobs:
             dist/FluxHID-*-macOS-Universal.dmg.sha256
 
       # --- Homebrew cask auto-update (stable releases only) -----------------
+      # NOTE: plain `git clone` instead of actions/checkout — on macOS
+      # runners, Homebrew's git (SHA1-only) fails fetching SHA256 repos
+      # ("mismatched algorithms: client sha1; server sha256"). The system
+      # git at /usr/bin/git negotiates the object format correctly.
       - name: Check out homebrew-tap
         if: steps.version.outputs.prerelease == 'false' && env.HAS_TAP_PAT == 'true'
         env:
           HAS_TAP_PAT: ${{ secrets.HOMEBREW_TAP_PAT != '' }}
-        uses: actions/checkout@v4
-        with:
-          repository: MelikhanKundakci/homebrew-tap
-          token: ${{ secrets.HOMEBREW_TAP_PAT }}
-          path: homebrew-tap
+          TAP_PAT: ${{ secrets.HOMEBREW_TAP_PAT }}
+        run: |
+          /usr/bin/git clone --depth 1 \
+            "https://x-access-token:${TAP_PAT}@github.com/MelikhanKundakci/homebrew-tap.git" \
+            homebrew-tap
+          ls homebrew-tap/Casks/
 
       - name: Update cask version + checksum
         if: steps.version.outputs.prerelease == 'false' && env.HAS_TAP_PAT == 'true'
@@ -96,15 +101,15 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           cd homebrew-tap
-          if git diff --quiet -- Casks/fluxhid.rb; then
+          if /usr/bin/git diff --quiet -- Casks/fluxhid.rb; then
             echo "Cask already at ${VERSION}, nothing to commit."
             exit 0
           fi
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add Casks/fluxhid.rb
-          git commit -m "fluxhid ${VERSION}" -m "Auto-updated from MelikhanKundakci/FluxHID release ${VERSION}."
-          git push
+          /usr/bin/git config user.name "github-actions[bot]"
+          /usr/bin/git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          /usr/bin/git add Casks/fluxhid.rb
+          /usr/bin/git commit -m "fluxhid ${VERSION}" -m "Auto-updated from MelikhanKundakci/FluxHID release ${VERSION}."
+          /usr/bin/git push
 
       - name: Note when cask update is skipped
         if: steps.version.outputs.prerelease == 'false' && env.HAS_TAP_PAT != 'true'
