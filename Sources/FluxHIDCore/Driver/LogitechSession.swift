@@ -253,6 +253,7 @@ final class LogitechSession {
         }
 
         var ids: [UInt16] = []
+        var entries: [(index: UInt8, id: UInt16)] = []
         for entryIndex in 1...count {
             var entry: (id: UInt16, version: UInt8)?
             for _ in 0..<2 where entry == nil {
@@ -265,12 +266,20 @@ final class LogitechSession {
                     entry = HIDPPProtocol.parseFeatureSetEntry(response)
                 }
             }
-            guard let entry else { continue }
+            guard let entry else {
+                // A partial table would hide capabilities that the device
+                // actually has. Keep it uncached and retry on the next
+                // awake probe.
+                return nil
+            }
             ids.append(entry.id)
-            let key = (UInt32(index) << 16) | UInt32(entry.id)
-            featureCache[key] = UInt8(entryIndex)
+            entries.append((UInt8(entryIndex), entry.id))
         }
         guard !ids.isEmpty else { return nil }
+        for entry in entries {
+            let key = (UInt32(index) << 16) | UInt32(entry.id)
+            featureCache[key] = entry.index
+        }
         featureTable[index] = ids
         pendingFeatureLogs.append((index, ids))
         return ids
