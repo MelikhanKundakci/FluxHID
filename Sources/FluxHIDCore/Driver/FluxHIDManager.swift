@@ -1317,13 +1317,16 @@ public final class FluxHIDManager: @unchecked Sendable {
                         childId: 0,
                         locationID: descriptor.locationID,
                         serialNumber: descriptor.serialNumber,
-                        isConnected: !infos.isEmpty,
+                        isConnected: true,
                         lastSeen: Date()
                     )
                 )
             }
 
             for info in infos {
+                // Only surface devices with real telemetry; a nameless,
+                // batteryless index is noise (Bolt HID++ queries pending).
+                guard info.name != nil || info.batteryPercent != nil else { continue }
                 let fallbackName = info.kind == .keyboard ? "Logitech Keyboard" : (info.kind == .mouse ? "Logitech Mouse" : "Logitech Device")
                 discovered.append(
                     PeripheralState(
