@@ -23,11 +23,14 @@ let package = Package(
     targets: [
         .target(
             name: "FluxHIDCore",
-            // Phase 2 baseline: strict concurrency checking for the pure
-            // core only. 5 distinct diagnostics measured 2026-12-11 (see
-            // docs/ARCHITECTURE.md §4); burn-down + .v6 flip in Phase 5b.
+            // Phase 5b: Swift 6 language mode for this target only
+            // (package-wide swiftLanguageModes stays .v5). Strict
+            // concurrency remains complete via the language mode; the
+            // one remaining diagnostic is the documented
+            // IOHIDSetParameter deprecation in MouseAccelerationController.
+            // See docs/ARCHITECTURE.md §4.
             swiftSettings: [
-                .unsafeFlags(["-strict-concurrency=complete"])
+                .swiftLanguageMode(.v6)
             ],
             linkerSettings: [
                 .linkedFramework("IOKit"),

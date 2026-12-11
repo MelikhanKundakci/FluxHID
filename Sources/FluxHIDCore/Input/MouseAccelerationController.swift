@@ -1,11 +1,13 @@
-import CoreFoundation
+@preconcurrency import CoreFoundation
 import Foundation
 import IOKit
 
 /// Controls macOS pointer linear mode (mouse acceleration disable) and sensitivity safely.
 public enum MouseAccelerationController {
-    private static let linearKey = "com.apple.mouse.linear" as CFString
-    private static let scalingKey = "com.apple.mouse.scaling" as CFString
+    // CFString keys are immutable constants; isolated as nonisolated(unsafe)
+    // so the type stays Swift-6-clean without copying strings per call.
+    private nonisolated(unsafe) static let linearKey = "com.apple.mouse.linear" as CFString
+    private nonisolated(unsafe) static let scalingKey = "com.apple.mouse.scaling" as CFString
 
     public static func apply(disableAcceleration: Bool, sensitivity: Double) {
         let clampedSens = min(3.0, max(0.2, sensitivity))
@@ -60,6 +62,9 @@ public enum MouseAccelerationController {
 
         var param = Int32(acceleration * 65536.0)
         let key = "HIDMouseAcceleration" as CFString
+        // IOHIDSetParameter is deprecated since macOS 10.12 but remains the
+        // only public way to set HIDMouseAcceleration live without a
+        // logout; kept deliberately, scoped to this bridge.
         _ = IOHIDSetParameter(connect, key, &param, IOByteCount(MemoryLayout<Int32>.size))
     }
 }

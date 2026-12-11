@@ -465,27 +465,35 @@ public final class FluxHIDManager: @unchecked Sendable {
     /// `applyK65PlusWirelessLightingBlocking`.
     @discardableResult
     public func applyK65PlusWirelessLighting(config: RGBConfig, to device: PeripheralState) -> [String] {
-        var trace: [String] = [trLog("log.noChannel")]
+        // Fire-and-forget on the serial queue; the trace is only meaningful
+        // via the blocking variant (kept for API compatibility).
         workQueue.async { [weak self] in
             guard let self, let channel = self.channel(for: device.dongleKey) else { return }
-            trace = self.session(for: channel).applyK65PlusWirelessLighting(config: config, to: device)
+            _ = self.session(for: channel).applyK65PlusWirelessLighting(config: config, to: device)
         }
-        return trace
+        return []
     }
 
     /// Synchronous variant for CLI tools (`fluxhid-probe`): blocks until the
     /// queued lighting sequence completes and returns its trace.
     @discardableResult
     public func applyK65PlusWirelessLightingBlocking(config: RGBConfig, to device: PeripheralState) -> [String] {
+        final class TraceBox: @unchecked Sendable {
+            var value: [String] = []
+            private let lock = NSLock()
+            func set(_ v: [String]) { lock.lock(); value = v; lock.unlock() }
+            func get() -> [String] { lock.lock(); defer { lock.unlock() }; return value }
+        }
+        let box = TraceBox()
+        box.set([trLog("log.noChannel")])
         let sem = DispatchSemaphore(value: 0)
-        var trace: [String] = [trLog("log.noChannel")]
         workQueue.async { [weak self] in
             defer { sem.signal() }
             guard let self, let channel = self.channel(for: device.dongleKey) else { return }
-            trace = self.session(for: channel).applyK65PlusWirelessLighting(config: config, to: device)
+            box.set(self.session(for: channel).applyK65PlusWirelessLighting(config: config, to: device))
         }
         _ = sem.wait(timeout: .now() + 30)
-        return trace
+        return box.get()
     }
 
     private func ensureSoftwareLightingOpen(for device: PeripheralState) {
@@ -869,7 +877,8 @@ public final class FluxHIDManager: @unchecked Sendable {
         channelsLock.lock()
         let channel = channels[groupKey] ?? BragiDeviceChannel(groupKey: groupKey)
         channel.onAsyncConnectionChange = { [weak self] _ in
-            self?.workQueue.async {
+            guard let self else { return }
+            self.workQueue.async { [weak self] in
                 self?.probeAllChannels(fullMetadata: true)
             }
         }

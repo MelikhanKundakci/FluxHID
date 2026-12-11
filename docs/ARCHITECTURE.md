@@ -68,21 +68,18 @@ writer, locked or confined).
 
 ## 4. Swift 6 strategy
 
-Package-wide `swiftLanguageModes: [.v5]` stays. Per-target strictness uses
-`swiftSettings` on the target (for the eventual language-mode upgrade:
-`[.swiftLanguageMode(.v6)]`, applied to `FluxHIDCore` only in Phase 5b).
+Package-wide `swiftLanguageModes: [.v5]` stays for the app/probe targets.
+`FluxHIDCore` is on Swift 6 per-target (`swiftSettings: [.swiftLanguageMode(.v6)]`,
+Phase 5b). Measured baseline before the flip (2026-12-11,
+`-strict-concurrency=complete`, distinct diagnostics): **5 warnings**,
+burned down in 5b:
 
-Measured baseline (2026-12-11, `-strict-concurrency=complete` on
-`FluxHIDCore` only, distinct diagnostics): **5 warnings** (4 concurrency +
-1 pre-existing deprecation printed by the same build), all triageable
-without a rewrite:
-
-| # | Location | Warning | Planned home |
+| # | Location | Warning | Resolution |
 |---|---|---|---|
-| 2 | `MouseAccelerationController.swift:7-8` | `static let … CFString` not concurrency-safe (error in Swift 6 mode) | Phase 5b: `nonisolated(unsafe)` with comment, or instance constants |
-| 1 | `MouseAccelerationController.swift:1` | Suggests `@preconcurrency import CoreFoundation` | Phase 5b (or earlier if trivial) |
-| 1 | `FluxHIDManager.swift:962` (`onAsyncConnectionChange` closure) | Captured `var self` in concurrently-executing code | Phase 4a (channel-callback rework) |
-| 1 | `MouseAccelerationController.swift:63` | `IOHIDSetParameter` deprecated since macOS 10.12 (not concurrency; listed for honesty) | opportunistic, unrelated |
+| 2 | `MouseAccelerationController.swift:7-8` | `static let … CFString` not concurrency-safe | `nonisolated(unsafe)` (immutable keys) + `@preconcurrency import` |
+| 1 | `MouseAccelerationController.swift:1` | `@preconcurrency` suggestion | applied |
+| 1+2 | `FluxHIDManager.swift` (async K65 trace + `onAsyncConnectionChange`) | captured `var`s / `self` | lock-guarded `TraceBox`; nested `[weak self]` |
+| 1 | `MouseAccelerationController.swift` | `IOHIDSetParameter` deprecated since 10.12 | **kept deliberately** (only live path), commented at the call site |
 
 Legitimate C bridges — IOKit RunLoop, CGEventTap callback, `Unmanaged`
 contexts, heap HID buffers — may keep narrow, commented
