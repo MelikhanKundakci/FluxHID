@@ -150,6 +150,7 @@ final class BragiDeviceChannel {
 
     var onAsyncConnectionChange: ((String) -> Void)?
     var onVendorButtonMask: ((String, UInt8, UInt32) -> Void)?
+    var onAnyNotifyReport: ((String) -> Void)?
 
     private let ioLock = NSLock()
     private let stateLock = NSLock()
@@ -279,6 +280,7 @@ final class BragiDeviceChannel {
             onAsyncConnectionChange?(groupKey)
             return
         }
+        onAnyNotifyReport?(groupKey)
         if let parsed = BragiProtocol.parseButtonEventNotification(report) {
             onVendorButtonMask?(groupKey, parsed.childId, parsed.bitmask)
         }

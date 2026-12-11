@@ -28,6 +28,18 @@ struct MouseView: View {
             .padding(24)
         }
         .navigationTitle(viewModel.tr("tab.mouse"))
+        .onAppear {
+            if let stage = selectedMouse?.activeDpiStage,
+               stage >= 0 && stage < viewModel.activeProfile.dpiStages.count {
+                selectedStageIndex = stage
+            }
+        }
+        .onChange(of: selectedMouse?.activeDpiStage) { _, newStage in
+            if let stage = newStage,
+               stage >= 0 && stage < viewModel.activeProfile.dpiStages.count {
+                selectedStageIndex = stage
+            }
+        }
         .onDisappear {
             viewModel.stopMouseButtonCapture()
         }

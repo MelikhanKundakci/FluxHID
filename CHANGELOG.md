@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.0.2 (2026-12-11)
+
+- **Side-Button Navigation & Modifier Compatibility Fix:** Tagged all FluxHID synthetic `CGEvent`s (`0x464C5558`) so `swapCommandOption`, Anti-Chatter, and key remaps no longer rewrite FluxHID's own synthetic shortcuts or macros, and switched Back/Forward navigation to instant tagged layout-aware dispatch (`⌘Ö`/`⌘Ä` on German QWERTZ, `⌘[`/`⌘]` on US/EN, `⌘←`/`⌘→` on Chromium/Firefox).
+- **Live Hardware DPI Sync:** Added event-driven + 2-second lightweight mouse DPI polling (`dpiX`, `dpiY`, `dpiIndex`) so changing DPI on the mouse hardware immediately updates the live DPI readout and highlighted stage pill in FluxHID without manual refresh.
+- **CI Universal Build Fix:** Fixed `Package.swift` package-level `swiftLanguageModes` and split universal builds into clean per-architecture `swift build` + `lipo` steps for GitHub Actions `macos-15`.
+
 ## v1.0.1 (2026-12-11)
 
 - **Crash Fix (Side-Button Navigation):** Fixed an `EXC_BREAKPOINT` (`_dispatch_assert_queue_fail`) crash triggered when `SmartNavigationDispatcher` queried `HIToolbox` (`TISCopyCurrentKeyboardLayoutInputSource` / `TISGetInputSourceProperty`) from a background queue. Keyboard layout lookup now dispatches safely on the main thread, and navigation skips self-targeting when FluxHID itself is the frontmost window.

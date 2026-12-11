@@ -163,4 +163,13 @@ final class DriverAndDiagnosticsTests: XCTestCase {
         wait(for: [exp], timeout: 3.0)
         XCTAssertTrue([33, 41].contains(resolvedCode))
     }
+
+    func testSyntheticEventTagConstantAndMarkerPreservation() {
+        XCTAssertEqual(InputInterceptor.syntheticEventTag, 0x464C5558)
+        if let source = CGEventSource(stateID: .hidSystemState),
+           let keyEvent = CGEvent(keyboardEventSource: source, virtualKey: 41, keyDown: true) {
+            keyEvent.setIntegerValueField(.eventSourceUserData, value: InputInterceptor.syntheticEventTag)
+            XCTAssertEqual(keyEvent.getIntegerValueField(.eventSourceUserData), InputInterceptor.syntheticEventTag)
+        }
+    }
 }

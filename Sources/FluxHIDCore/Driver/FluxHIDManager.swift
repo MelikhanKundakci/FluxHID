@@ -144,6 +144,8 @@ public final class FluxHIDManager: @unchecked Sendable {
     private var passiveDescriptors: [String: HIDDeviceDescriptor] = [:]
     private var deviceToGroupKey: [UnsafeMutableRawPointer: (key: String, isBragi: Bool)] = [:]
     private var pollTimer: DispatchSourceTimer?
+    private var dpiSyncTimer: DispatchSourceTimer?
+    private var fastDPIProbeWorkItem: DispatchWorkItem?
     private var rgbTimer: DispatchSourceTimer?
     private let workQueue = DispatchQueue(label: "dev.fluxhid.hid.work", qos: .utility)
 
@@ -181,6 +183,7 @@ public final class FluxHIDManager: @unchecked Sendable {
         _ = ready.wait(timeout: .now() + 2.0)
 
         startPollingTimer(intervalSeconds: currentPollInterval)
+        startMouseDPISyncTimer()
         registerPowerObservers()
     }
 
@@ -190,6 +193,10 @@ public final class FluxHIDManager: @unchecked Sendable {
 
         pollTimer?.cancel()
         pollTimer = nil
+        dpiSyncTimer?.cancel()
+        dpiSyncTimer = nil
+        fastDPIProbeWorkItem?.cancel()
+        fastDPIProbeWorkItem = nil
         rgbTimer?.cancel()
         rgbTimer = nil
 
@@ -796,6 +803,73 @@ public final class FluxHIDManager: @unchecked Sendable {
         pollTimer = timer
     }
 
+    private func startMouseDPISyncTimer() {
+        dpiSyncTimer?.cancel()
+        let timer = DispatchSource.makeTimerSource(queue: workQueue)
+        timer.schedule(deadline: .now() + .seconds(2), repeating: .seconds(2))
+        timer.setEventHandler { [weak self] in
+            self?.probeMouseDPIOnly(targetGroupKey: nil)
+        }
+        timer.resume()
+        dpiSyncTimer = timer
+    }
+
+    private func scheduleFastMouseDPIProbe(groupKey: String) {
+        workQueue.async { [weak self] in
+            guard let self else { return }
+            self.fastDPIProbeWorkItem?.cancel()
+            let item = DispatchWorkItem { [weak self] in
+                self?.probeMouseDPIOnly(targetGroupKey: groupKey)
+            }
+            self.fastDPIProbeWorkItem = item
+            self.workQueue.asyncAfter(deadline: .now() + 0.1, execute: item)
+        }
+    }
+
+    private func probeMouseDPIOnly(targetGroupKey: String?) {
+        channelsLock.lock()
+        var snapshot = currentDevices
+        let channelMap = channels
+        channelsLock.unlock()
+
+        var didChange = false
+        for i in snapshot.indices {
+            let dev = snapshot[i]
+            guard dev.protocolKind == .bragi,
+                  dev.kind == .mouse,
+                  dev.capabilities.supportsDPI,
+                  targetGroupKey == nil || dev.dongleKey == targetGroupKey,
+                  let channel = channelMap[dev.dongleKey] else {
+                continue
+            }
+
+            let framing = channel.detectedFraming ?? .standard
+            let newX = getProperty(channel: channel, childId: dev.childId, property: BragiProtocol.Property.dpiX, framing: framing).map { Int($0.value) }
+            let newY = getProperty(channel: channel, childId: dev.childId, property: BragiProtocol.Property.dpiY, framing: framing).map { Int($0.value) }
+            let newStage = getProperty(channel: channel, childId: dev.childId, property: BragiProtocol.Property.dpiIndex, framing: framing).map { Int($0.value) }
+
+            if let x = newX, x != snapshot[i].dpiX {
+                snapshot[i].dpiX = x
+                didChange = true
+            }
+            if let y = newY, y != snapshot[i].dpiY {
+                snapshot[i].dpiY = y
+                didChange = true
+            }
+            if let stage = newStage, stage != snapshot[i].activeDpiStage {
+                snapshot[i].activeDpiStage = stage
+                didChange = true
+            }
+        }
+
+        if didChange {
+            channelsLock.lock()
+            currentDevices = snapshot
+            channelsLock.unlock()
+            onDevicesChanged?(snapshot)
+        }
+    }
+
     private static let deviceMatchedCallback: IOHIDDeviceCallback = { context, result, _, device in
         guard result == kIOReturnSuccess, let context else { return }
         let manager = Unmanaged<FluxHIDManager>.fromOpaque(context).takeUnretainedValue()
@@ -849,6 +923,9 @@ public final class FluxHIDManager: @unchecked Sendable {
             self?.workQueue.async {
                 self?.probeAllChannels(fullMetadata: true)
             }
+        }
+        channel.onAnyNotifyReport = { [weak self] key in
+            self?.scheduleFastMouseDPIProbe(groupKey: key)
         }
         channel.onVendorButtonMask = { [weak self] key, childId, bitmask in
             self?.handleVendorButtonMask(groupKey: key, childId: childId, bitmask: bitmask)

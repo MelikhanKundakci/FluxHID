@@ -4,16 +4,18 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
-VERSION="${1:-1.0.0}"
 APP_DIR="$ROOT_DIR/dist/FluxHID.app"
-DMG_NAME="FluxHID-${VERSION}-macOS-Universal.dmg"
-DMG_PATH="$ROOT_DIR/dist/$DMG_NAME"
-STAGING_DIR="$ROOT_DIR/dist/dmg-staging"
 
 if [[ ! -d "$APP_DIR" ]]; then
     echo "Error: $APP_DIR not found. Run ./scripts/build-app.sh first." >&2
     exit 1
 fi
+
+DEFAULT_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP_DIR/Contents/Info.plist" 2>/dev/null || echo '1.0.2')"
+VERSION="${1:-$DEFAULT_VERSION}"
+DMG_NAME="FluxHID-${VERSION}-macOS-Universal.dmg"
+DMG_PATH="$ROOT_DIR/dist/$DMG_NAME"
+STAGING_DIR="$ROOT_DIR/dist/dmg-staging"
 
 rm -rf "$STAGING_DIR" "$DMG_PATH" "${DMG_PATH}.sha256"
 mkdir -p "$STAGING_DIR"

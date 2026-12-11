@@ -23,9 +23,6 @@ let package = Package(
     targets: [
         .target(
             name: "FluxHIDCore",
-            swiftSettings: [
-                .swiftLanguageMode(.v5)
-            ],
             linkerSettings: [
                 .linkedFramework("IOKit"),
                 .linkedFramework("CoreGraphics"),
@@ -37,9 +34,6 @@ let package = Package(
         .executableTarget(
             name: "FluxHID",
             dependencies: ["FluxHIDCore"],
-            swiftSettings: [
-                .swiftLanguageMode(.v5)
-            ],
             linkerSettings: [
                 .linkedFramework("AppKit"),
                 .linkedFramework("SwiftUI")
@@ -47,17 +41,12 @@ let package = Package(
         ),
         .executableTarget(
             name: "fluxhid-probe",
-            dependencies: ["FluxHIDCore"],
-            swiftSettings: [
-                .swiftLanguageMode(.v5)
-            ]
+            dependencies: ["FluxHIDCore"]
         ),
         .testTarget(
             name: "FluxHIDTests",
-            dependencies: ["FluxHIDCore"],
-            swiftSettings: [
-                .swiftLanguageMode(.v5)
-            ]
+            dependencies: ["FluxHIDCore"]
         )
-    ]
+    ],
+    swiftLanguageModes: [.v5]
 )

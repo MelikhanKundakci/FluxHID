@@ -41,20 +41,8 @@ public enum NavigationSwipeEventBuilder {
     }
 }
 
-/// Layout-independent Back/Forward navigation dispatcher using Accessibility menu actions with keyboard fallback.
+/// Layout-independent Back/Forward navigation dispatcher using tagged synthetic keyboard shortcuts.
 public enum SmartNavigationDispatcher {
-    private static let priorityMenuTitles: Set<String> = [
-        "history", "verlauf", "go", "gehe zu", "view", "darstellung", "navigate", "navigieren"
-    ]
-
-    private static let backItemTitles: Set<String> = [
-        "back", "zurück", "go back", "navigate back", "back in history", "eine seite zurück"
-    ]
-
-    private static let forwardItemTitles: Set<String> = [
-        "forward", "vorwärts", "go forward", "navigate forward", "forward in history", "eine seite vor"
-    ]
-
     private static let chromiumOrFirefoxBundleIDs: Set<String> = [
         "com.google.Chrome",
         "com.google.Chrome.canary",
@@ -67,20 +55,15 @@ public enum SmartNavigationDispatcher {
     ]
 
     public static func navigate(direction: NavigationSwipeEventBuilder.Direction) {
-        let frontInfo: (bundleID: String?, pid: pid_t?) = runOnMainThread {
-            let app = NSWorkspace.shared.frontmostApplication
-            return (app?.bundleIdentifier, app?.processIdentifier)
+        let frontBundleID: String? = runOnMainThread {
+            NSWorkspace.shared.frontmostApplication?.bundleIdentifier
         }
 
-        if let ownBundleID = Bundle.main.bundleIdentifier, frontInfo.bundleID == ownBundleID {
+        if let ownBundleID = Bundle.main.bundleIdentifier, frontBundleID == ownBundleID {
             return
         }
 
-        if let pid = frontInfo.pid, triggerAXNavigationMenuItem(pid: pid, direction: direction) {
-            return
-        }
-
-        if let bundleID = frontInfo.bundleID, chromiumOrFirefoxBundleIDs.contains(bundleID) {
+        if let bundleID = frontBundleID, chromiumOrFirefoxBundleIDs.contains(bundleID) {
             let arrowKeyCode: CGKeyCode = (direction == .back) ? 123 : 124
             postShortcut(keyCode: arrowKeyCode, flags: .maskCommand)
             return
@@ -95,94 +78,6 @@ public enum SmartNavigationDispatcher {
             return work()
         }
         return DispatchQueue.main.sync(execute: work)
-    }
-
-    private static func triggerAXNavigationMenuItem(
-        pid: pid_t,
-        direction: NavigationSwipeEventBuilder.Direction
-    ) -> Bool {
-        let appElement = AXUIElementCreateApplication(pid)
-        var menuBarRef: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(appElement, kAXMenuBarAttribute as CFString, &menuBarRef) == .success,
-              let menuBarRef else {
-            return false
-        }
-        let menuBar = unsafeBitCast(menuBarRef, to: AXUIElement.self)
-
-        var childrenRef: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(menuBar, kAXChildrenAttribute as CFString, &childrenRef) == .success,
-              let topItems = childrenRef as? [AXUIElement] else {
-            return false
-        }
-
-        let orderedMenus = topItems.sorted { lhs, rhs in
-            let lhsTitle = (axStringAttribute(lhs, attribute: kAXTitleAttribute) ?? "").lowercased()
-            let rhsTitle = (axStringAttribute(rhs, attribute: kAXTitleAttribute) ?? "").lowercased()
-            let lhsPriority = priorityMenuTitles.contains(lhsTitle)
-            let rhsPriority = priorityMenuTitles.contains(rhsTitle)
-            if lhsPriority != rhsPriority {
-                return lhsPriority
-            }
-            return false
-        }
-
-        let targetTitles = (direction == .back) ? backItemTitles : forwardItemTitles
-        for barItem in orderedMenus {
-            let barTitle = (axStringAttribute(barItem, attribute: kAXTitleAttribute) ?? "").lowercased()
-            if barTitle == "apple" || barTitle.isEmpty {
-                continue
-            }
-            if let match = findMenuItem(in: barItem, matching: targetTitles, depth: 0) {
-                if axBoolAttribute(match, attribute: kAXEnabledAttribute) ?? true {
-                    _ = AXUIElementPerformAction(match, kAXPressAction as CFString)
-                }
-                return true
-            }
-        }
-        return false
-    }
-
-    private static func findMenuItem(in element: AXUIElement, matching titles: Set<String>, depth: Int) -> AXUIElement? {
-        guard depth < 3 else { return nil }
-        var childrenRef: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element, kAXChildrenAttribute as CFString, &childrenRef) == .success,
-              let children = childrenRef as? [AXUIElement] else {
-            return nil
-        }
-
-        for child in children {
-            let role = axStringAttribute(child, attribute: kAXRoleAttribute)
-            if role == kAXMenuItemRole as String {
-                let title = (axStringAttribute(child, attribute: kAXTitleAttribute) ?? "")
-                    .trimmingCharacters(in: .whitespacesAndNewlines)
-                    .lowercased()
-                if titles.contains(title) {
-                    return child
-                }
-            }
-            if role == kAXMenuRole as String || role == kAXMenuBarItemRole as String {
-                if let nested = findMenuItem(in: child, matching: titles, depth: depth + 1) {
-                    return nested
-                }
-            }
-        }
-        return nil
-    }
-
-    private static func axStringAttribute(_ element: AXUIElement, attribute: String) -> String? {
-        var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success else {
-            return nil
-        }
-        return value as? String
-    }
-
-    private static func axBoolAttribute(_ element: AXUIElement, attribute: String) -> Bool? {
-        var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success else {
-            return nil
-        }
-        return (value as? NSNumber)?.boolValue
     }
 
     /// Resolves the active keyboard layout's virtual keycode for Back/Forward (`⌘Ö`/`⌘Ä` on DE QWERTZ, `⌘[`/`⌘]` on US/EN).
@@ -243,6 +138,8 @@ public enum SmartNavigationDispatcher {
               let up = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: false) else {
             return
         }
+        down.setIntegerValueField(.eventSourceUserData, value: InputInterceptor.syntheticEventTag)
+        up.setIntegerValueField(.eventSourceUserData, value: InputInterceptor.syntheticEventTag)
         down.flags = flags
         up.flags = flags
         down.post(tap: .cghidEventTap)
@@ -252,6 +149,8 @@ public enum SmartNavigationDispatcher {
 
 /// Native `CGEventTap` engine providing Anti-Chatter, custom key remapping, mouse scroll/buttons, Sniper DPI, and macros.
 public final class InputInterceptor: @unchecked Sendable {
+    /// Marker stored in `.eventSourceUserData` so FluxHID never remaps or swaps its own synthetic shortcuts/macros.
+    public static let syntheticEventTag: Int64 = 0x464C5558
     public struct StatsSnapshot: Sendable {
         public let isTapActive: Bool
         public let hasAccessibilityPermission: Bool
@@ -450,6 +349,10 @@ public final class InputInterceptor: @unchecked Sendable {
             if let tap {
                 CGEvent.tapEnable(tap: tap, enable: true)
             }
+            return Unmanaged.passUnretained(event)
+        }
+
+        if event.getIntegerValueField(.eventSourceUserData) == Self.syntheticEventTag {
             return Unmanaged.passUnretained(event)
         }
 
@@ -702,6 +605,8 @@ public final class InputInterceptor: @unchecked Sendable {
               let up = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: false) else {
             return
         }
+        down.setIntegerValueField(.eventSourceUserData, value: Self.syntheticEventTag)
+        up.setIntegerValueField(.eventSourceUserData, value: Self.syntheticEventTag)
         down.flags = flags
         up.flags = flags
         down.post(tap: .cghidEventTap)

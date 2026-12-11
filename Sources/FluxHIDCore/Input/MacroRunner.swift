@@ -20,6 +20,8 @@ public enum MacroRunner {
                     let flags = CGEventFlags(rawValue: step.modifiersRaw)
                     if let down = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: true),
                        let up = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: false) {
+                        down.setIntegerValueField(.eventSourceUserData, value: InputInterceptor.syntheticEventTag)
+                        up.setIntegerValueField(.eventSourceUserData, value: InputInterceptor.syntheticEventTag)
                         down.flags = flags
                         up.flags = flags
                         down.post(tap: .cghidEventTap)
@@ -33,6 +35,8 @@ public enum MacroRunner {
                         var unit = scalar
                         if let down = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: true),
                            let up = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: false) {
+                            down.setIntegerValueField(.eventSourceUserData, value: InputInterceptor.syntheticEventTag)
+                            up.setIntegerValueField(.eventSourceUserData, value: InputInterceptor.syntheticEventTag)
                             down.keyboardSetUnicodeString(stringLength: 1, unicodeString: &unit)
                             up.keyboardSetUnicodeString(stringLength: 1, unicodeString: &unit)
                             down.post(tap: .cghidEventTap)

@@ -4,20 +4,6 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
-BUILD_ARCH_FLAGS=(--arch arm64 --arch x86_64)
-if [[ "${1:-}" == "--native-only" ]]; then
-    BUILD_ARCH_FLAGS=()
-fi
-
-echo "Building FluxHID (release ${BUILD_ARCH_FLAGS[*]:-native})..."
-if [[ ${#BUILD_ARCH_FLAGS[@]} -gt 0 ]]; then
-    swift build -c release "${BUILD_ARCH_FLAGS[@]}" ${SWIFT_BUILD_FLAGS:-}
-    BIN_DIR="$(swift build -c release "${BUILD_ARCH_FLAGS[@]}" ${SWIFT_BUILD_FLAGS:-} --show-bin-path)"
-else
-    swift build -c release ${SWIFT_BUILD_FLAGS:-}
-    BIN_DIR="$(swift build -c release ${SWIFT_BUILD_FLAGS:-} --show-bin-path)"
-fi
-
 APP_DIR="$ROOT_DIR/dist/FluxHID.app"
 CONTENTS_DIR="$APP_DIR/Contents"
 MACOS_DIR="$CONTENTS_DIR/MacOS"
@@ -26,7 +12,30 @@ RESOURCES_DIR="$CONTENTS_DIR/Resources"
 rm -rf "$APP_DIR"
 mkdir -p "$MACOS_DIR" "$RESOURCES_DIR"
 
-cp "$BIN_DIR/FluxHID" "$MACOS_DIR/FluxHID"
+EXTRA_FLAGS=()
+if [[ -n "${SWIFT_BUILD_FLAGS:-}" ]]; then
+    read -r -a EXTRA_FLAGS <<< "${SWIFT_BUILD_FLAGS}"
+fi
+
+if [[ "${1:-}" == "--native-only" ]]; then
+    echo "Building FluxHID (release native)..."
+    swift build -c release "${EXTRA_FLAGS[@]}"
+    BIN_DIR="$(swift build -c release "${EXTRA_FLAGS[@]}" --show-bin-path)"
+    cp "$BIN_DIR/FluxHID" "$MACOS_DIR/FluxHID"
+else
+    echo "Building FluxHID (release universal: arm64 + x86_64)..."
+    swift build -c release --arch arm64 "${EXTRA_FLAGS[@]}"
+    ARM_BIN_DIR="$(swift build -c release --arch arm64 "${EXTRA_FLAGS[@]}" --show-bin-path)"
+    cp "$ARM_BIN_DIR/FluxHID" "$MACOS_DIR/FluxHID.arm64"
+
+    swift build -c release --arch x86_64 "${EXTRA_FLAGS[@]}"
+    X86_BIN_DIR="$(swift build -c release --arch x86_64 "${EXTRA_FLAGS[@]}" --show-bin-path)"
+    cp "$X86_BIN_DIR/FluxHID" "$MACOS_DIR/FluxHID.x86_64"
+
+    lipo -create -output "$MACOS_DIR/FluxHID" "$MACOS_DIR/FluxHID.arm64" "$MACOS_DIR/FluxHID.x86_64"
+    rm -f "$MACOS_DIR/FluxHID.arm64" "$MACOS_DIR/FluxHID.x86_64"
+fi
+
 chmod +x "$MACOS_DIR/FluxHID"
 
 swift "$ROOT_DIR/scripts/generate-icon.swift" "$RESOURCES_DIR/AppIcon.icns" "$ROOT_DIR/docs/assets/fluxhid-icon.png" || true
@@ -53,9 +62,9 @@ cat > "$CONTENTS_DIR/Info.plist" << 'EOF'
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.0.1</string>
+    <string>1.0.2</string>
     <key>CFBundleVersion</key>
-    <string>2</string>
+    <string>3</string>
     <key>LSMinimumSystemVersion</key>
     <string>14.0</string>
     <key>LSUIElement</key>
