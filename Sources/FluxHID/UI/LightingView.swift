@@ -5,6 +5,7 @@ struct LightingView: View {
     @ObservedObject var viewModel: AppViewModel
     @State private var primaryColor: Color = .cyan
     @State private var secondaryColor: Color = .purple
+    @State private var brightnessDrafts: [String: Double] = [:]
 
     private let presets: [(name: String, hex: String, color: Color)] = [
         ("Cyan", "#00D4FF", .cyan),
@@ -20,6 +21,9 @@ struct LightingView: View {
             VStack(alignment: .leading, spacing: 18) {
                 previewCard
                 controlsCard
+                if !whiteBacklightKeyboards.isEmpty {
+                    keyboardBacklightCard
+                }
                 devicesCard
             }
             .padding(24)
@@ -183,6 +187,45 @@ struct LightingView: View {
                     }
                 }
             }
+        }
+    }
+
+    private var whiteBacklightKeyboards: [PeripheralState] {
+        viewModel.keyboards.filter { $0.capabilities.supportsBrightness && $0.protocolKind == .hidpp }
+    }
+
+    private var keyboardBacklightCard: some View {
+        FluxCard(title: viewModel.tr("lighting.whiteBacklight"), symbol: "sun.max.fill") {
+            ForEach(whiteBacklightKeyboards) { keyboard in
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Image(systemName: keyboard.kind.symbolName)
+                            .foregroundStyle(.secondary)
+                        Text(keyboard.name)
+                        Spacer()
+                        Text("\(Int(brightnessDrafts[keyboard.id] ?? Double(keyboard.brightnessPercent ?? 0)))%")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                    Slider(
+                        value: Binding(
+                            get: { brightnessDrafts[keyboard.id] ?? Double(keyboard.brightnessPercent ?? 0) },
+                            set: { brightnessDrafts[keyboard.id] = $0 }
+                        ),
+                        in: 0...100,
+                        step: 5,
+                        onEditingChanged: { editing in
+                            guard !editing else { return }
+                            let value = Int(brightnessDrafts[keyboard.id] ?? Double(keyboard.brightnessPercent ?? 0))
+                            viewModel.setDeviceBrightness(value, for: keyboard)
+                        }
+                    )
+                }
+                .padding(.vertical, 4)
+            }
+            Text(viewModel.tr("lighting.whiteBacklightHint"))
+                .font(.caption)
+                .foregroundStyle(.secondary)
         }
     }
 

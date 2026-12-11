@@ -12,6 +12,7 @@ final class LogitechSession {
         let batteryStatusCode: Int?
         let firmware: String?
         let dpi: Int?
+        let brightnessPercent: Int?
     }
 
     private let channel: HIDPPChannel
@@ -19,6 +20,8 @@ final class LogitechSession {
     private var featureCache: [UInt32: UInt8] = [:]
     private var nameCache: [UInt8: String] = [:]
     private var dpiCache: [UInt8: Int] = [:]
+    private var backlightLevels: [UInt8: Int] = [:]
+    private var brightnessCache: [UInt8: Int] = [:]
     private var presentIndexes: Set<UInt8> = []
     private var missCounts: [UInt8: Int] = [:]
     private var probeCount = 0
@@ -128,7 +131,8 @@ final class LogitechSession {
             batteryPercent: battery?.percent,
             batteryStatusCode: battery?.statusCode,
             firmware: nil,
-            dpi: kind == .mouse ? deviceDPI(index: index) : nil
+            dpi: kind == .mouse ? deviceDPI(index: index) : nil,
+            brightnessPercent: kind == .keyboard ? deviceBacklight(index: index) : nil
         )
     }
 
@@ -155,6 +159,39 @@ final class LogitechSession {
         ) != nil
         if ok {
             dpiCache[deviceIndex] = min(30000, max(100, dpi))
+        }
+        return ok
+    }
+
+    /// White keyboard backlight (0x1982). Level count comes from the live
+    /// info reply; the percentage is derived from it.
+    private func deviceBacklight(index: UInt8) -> Int? {
+        guard let info = backlightInfo(index: index) else { return nil }
+        backlightLevels[index] = info.levelCount
+        return info.percent
+    }
+
+    private func backlightInfo(index: UInt8) -> HIDPPProtocol.BacklightInfo? {
+        guard let feature = featureIndex(.backlight, deviceIndex: index),
+              let response = request(deviceIndex: index, featureIndex: feature, functionID: 2, parameters: [0x00, 0x00, 0x00]),
+              let info = HIDPPProtocol.parseBacklightInfo(response) else {
+            return nil
+        }
+        return info
+    }
+
+    func setBacklight(deviceIndex: UInt8, percent: Int) -> Bool {
+        guard let feature = featureIndex(.backlight, deviceIndex: deviceIndex),
+              let config = request(deviceIndex: deviceIndex, featureIndex: feature, functionID: 0, parameters: [0x00, 0x00, 0x00])
+        else { return false }
+        let info = backlightInfo(index: deviceIndex)
+        let levels = info?.levelCount ?? backlightLevels[deviceIndex] ?? 2
+        let level = (info ?? HIDPPProtocol.BacklightInfo(levelCount: levels, level: 0)).level(forPercent: percent)
+        let params = HIDPPProtocol.backlightConfigParameters(config: config.parameters, level: level, levelCount: levels)
+        let ok = request(deviceIndex: deviceIndex, featureIndex: feature, functionID: 1, parameters: params) != nil
+        if ok {
+            backlightLevels[deviceIndex] = levels
+            brightnessCache[deviceIndex] = percent
         }
         return ok
     }

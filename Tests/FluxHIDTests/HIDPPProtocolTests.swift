@@ -103,5 +103,46 @@ final class HIDPPProtocolTests: XCTestCase {
         XCTAssertNil(HIDPPProtocol.parseAdjustableDPI(message))
     }
 
+    // MARK: - Backlight (0x1982)
+
+    func testBacklightInfoPercentAndLevelMapping() {
+        let message = HIDPPProtocol.Message(
+            deviceIndex: 1, featureIndex: 0x05, functionID: 2, softwareID: 6,
+            parameters: [5, 3, 5, 0]
+        )
+        let info = HIDPPProtocol.parseBacklightInfo(message)
+        XCTAssertEqual(info?.levelCount, 5)
+        XCTAssertEqual(info?.level, 3)
+        XCTAssertEqual(info?.percent, 75)
+        XCTAssertEqual(info?.level(forPercent: 50), 2)
+        XCTAssertEqual(info?.level(forPercent: 0), 0)
+        XCTAssertEqual(info?.level(forPercent: 100), 4)
+    }
+
+    func testBacklightConfigPreservesOptionsDurationsAndEffect() {
+        var config = [UInt8](repeating: 0, count: 16)
+        config[0] = 1
+        config[1] = 0x05 // options low bits
+        config[6] = 0x0A; config[7] = 0x00
+        config[8] = 0x0B; config[9] = 0x00
+        config[10] = 0x0C; config[11] = 0x00
+        config[12] = 0x0D; config[13] = 0x00
+        let params = HIDPPProtocol.backlightConfigParameters(config: config, level: 2, levelCount: 5)
+        XCTAssertEqual(params.count, 16)
+        XCTAssertEqual(params[0], 1)
+        XCTAssertEqual(params[1], 0x05 | (3 << 3))
+        XCTAssertEqual(params[2], 0xFF)
+        XCTAssertEqual(params[3], 2)
+        XCTAssertEqual(Array(params[4...11]), [0x0A, 0, 0x0B, 0, 0x0C, 0, 0x0D, 0])
+    }
+
+    func testBacklightConfigTurnsOffAtLevelZero() {
+        let params = HIDPPProtocol.backlightConfigParameters(
+            config: [UInt8](repeating: 0, count: 16), level: 0, levelCount: 5
+        )
+        XCTAssertEqual(params[0], 0)
+        XCTAssertEqual(params[3], 0)
+    }
+
 }
 

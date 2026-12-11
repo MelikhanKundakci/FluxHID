@@ -23,6 +23,7 @@ public enum HIDPPProtocol {
         case batteryUnified = 0x1004
         case batteryStatus = 0x1000
         case adjustableDpi = 0x2201
+        case backlight = 0x1982
     }
 
     public struct Message: Equatable, Sendable {
@@ -148,6 +149,67 @@ public enum HIDPPProtocol {
     public static func adjustableDPIParameters(sensorIndex: UInt8 = 0, dpi: Int) -> [UInt8] {
         let clamped = min(30000, max(100, dpi))
         return [sensorIndex, UInt8((clamped >> 8) & 0xFF), UInt8(clamped & 0xFF)]
+    }
+
+    // MARK: - Backlight decode (0x1982)
+
+    public struct BacklightInfo: Equatable, Sendable {
+        public let levelCount: Int
+        public let level: Int
+
+        public init(levelCount: Int, level: Int) {
+            self.levelCount = levelCount
+            self.level = level
+        }
+
+        /// Maps the hardware level onto 0…100 (level 0 = off).
+        public var percent: Int {
+            guard levelCount > 1 else { return level > 0 ? 100 : 0 }
+            return min(100, max(0, Int((Double(level) / Double(levelCount - 1) * 100).rounded())))
+        }
+
+        /// Hardware level for a requested percentage.
+        public func level(forPercent percent: Int) -> Int {
+            guard levelCount > 1 else { return percent > 0 ? 1 : 0 }
+            let clamped = min(100, max(0, percent))
+            return min(levelCount - 1, Int((Double(clamped) / 100.0 * Double(levelCount - 1)).rounded()))
+        }
+    }
+
+    /// Backlight (0x1982, fn 2 `getBacklightInfo`):
+    /// `[levelCount, currentLevel, status, effect, …]`.
+    public static func parseBacklightInfo(_ message: Message) -> BacklightInfo? {
+        guard message.parameters.count >= 2 else { return nil }
+        let count = Int(message.parameters[0])
+        let level = Int(message.parameters[1])
+        guard count >= 1, level < count else { return nil }
+        return BacklightInfo(levelCount: count, level: level)
+    }
+
+    /// Backlight (0x1982, fn 1 `setBacklightConfig`), read-modify-write.
+    /// `config` is the 16-byte reply of fn 0; durations/options/effect are
+    /// preserved, only enabled/mode/level change.
+    public static func backlightConfigParameters(config: [UInt8], level: Int, levelCount: Int) -> [UInt8] {
+        var params = [UInt8](repeating: 0, count: 16)
+        let clampedCount = max(2, levelCount)
+        let clampedLevel = min(clampedCount - 1, max(0, level))
+        params[0] = clampedLevel > 0 ? 1 : 0
+        let options = (config.count >= 2 ? config[1] : 0) & 0x07
+        // Mode 3 = permanent manual (software holds the level).
+        params[1] = options | (3 << 3)
+        params[2] = 0xFF // keep current effect
+        params[3] = UInt8(clampedLevel)
+        if config.count >= 14 {
+            params[4] = config[6]
+            params[5] = config[7]
+            params[6] = config[8]
+            params[7] = config[9]
+            params[8] = config[10]
+            params[9] = config[11]
+            params[10] = config[12]
+            params[11] = config[13]
+        }
+        return params
     }
 
     // MARK: - Device name decode

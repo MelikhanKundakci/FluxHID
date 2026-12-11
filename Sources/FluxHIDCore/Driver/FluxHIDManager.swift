@@ -363,6 +363,14 @@ public final class FluxHIDManager: @unchecked Sendable {
 
     public func setDPIStage(device: PeripheralState, stageIndex: Int, stage: DPIStageConfig) {
         guard device.capabilities.supportsDPI else { return }
+        if device.protocolKind == .hidpp {
+            logitechQueue.async { [weak self] in
+                guard let self, let session = self.logitechSession(for: device.dongleKey) else { return }
+                _ = session.setDPI(deviceIndex: device.childId, dpi: stage.dpiX)
+                self.probeLogitechSessions()
+            }
+            return
+        }
         let clampedStage = UInt16(min(5, max(0, stageIndex)))
         let x = UInt16(min(18000, max(200, stage.dpiX)))
         let y = UInt16(min(18000, max(200, stage.linkXY ? stage.dpiX : stage.dpiY)))
@@ -432,6 +440,14 @@ public final class FluxHIDManager: @unchecked Sendable {
     public func setBrightness(device: PeripheralState, percent: Int) {
         guard device.capabilities.supportsBrightness || device.capabilities.supportsRGB else { return }
         let clamped = min(100, max(0, percent))
+        if device.protocolKind == .hidpp {
+            logitechQueue.async { [weak self] in
+                guard let self, let session = self.logitechSession(for: device.dongleKey) else { return }
+                _ = session.setBacklight(deviceIndex: device.childId, percent: clamped)
+                self.probeLogitechSessions()
+            }
+            return
+        }
         let bragiValue = UInt16(clamped * 10)
         workQueue.async { [weak self] in
             guard let self, let channel = self.channel(for: device.dongleKey) else { return }
@@ -1353,6 +1369,7 @@ public final class FluxHIDManager: @unchecked Sendable {
                         capabilities: DeviceCapabilities(
                             supportsBattery: info.batteryPercent != nil,
                             supportsDPI: info.kind == .mouse,
+                            supportsBrightness: info.brightnessPercent != nil,
                             ledZoneCount: 0
                         ),
                         childId: info.index,
@@ -1361,6 +1378,7 @@ public final class FluxHIDManager: @unchecked Sendable {
                         isConnected: true,
                         batteryPercent: info.batteryPercent,
                         batteryStatus: Self.batteryStatus(fromHIDPP: info.batteryStatusCode),
+                        brightnessPercent: info.brightnessPercent,
                         dpiX: info.dpi,
                         dpiY: info.dpi,
                         lastSeen: Date()

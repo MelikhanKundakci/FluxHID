@@ -68,7 +68,7 @@ final class AppViewModel: ObservableObject {
     private var frontAppObserver: NSObjectProtocol?
     private var activationObserver: NSObjectProtocol?
     private var didLogMissingPermission = false
-    private var preSniperDPI: Int?
+    private var preSniperDPIs: [String: Int] = [:]
     private var lowBatteryAlertedIDs: Set<String> = []
     private var lastAppliedMouseAccel: Bool?
     private var lastAppliedMouseSens: Double?
@@ -436,15 +436,24 @@ final class AppViewModel: ObservableObject {
     }
 
     private func handleSniperMode(active: Bool) {
-        guard let mouse = primaryMouse else { return }
+        // A CGEventTap cannot tell which physical mouse produced a button
+        // event, so apply the sniper DPI to every DPI-capable mouse and
+        // restore each one individually.
+        let targets = mice.filter { $0.capabilities.supportsDPI }
         if active {
-            if preSniperDPI == nil {
-                preSniperDPI = mouse.dpiX ?? activeProfile.dpiStages.first?.dpiX ?? 1600
+            for mouse in targets where preSniperDPIs[mouse.id] == nil {
+                preSniperDPIs[mouse.id] = mouse.dpiX ?? activeProfile.dpiStages.first?.dpiX ?? 1600
             }
-            hidManager.setDPI(device: mouse, dpiX: activeProfile.sniperDPI)
-        } else if let restore = preSniperDPI {
-            preSniperDPI = nil
-            hidManager.setDPI(device: mouse, dpiX: restore)
+            for mouse in targets {
+                hidManager.setDPI(device: mouse, dpiX: activeProfile.sniperDPI)
+            }
+        } else {
+            for mouse in targets {
+                if let restore = preSniperDPIs[mouse.id] {
+                    hidManager.setDPI(device: mouse, dpiX: restore)
+                }
+            }
+            preSniperDPIs.removeAll()
         }
     }
 
@@ -583,7 +592,17 @@ final class AppViewModel: ObservableObject {
 
     func selectDPIStage(index: Int, for device: PeripheralState) {
         guard index >= 0 && index < activeProfile.dpiStages.count else { return }
-        hidManager.setDPIStage(device: device, stageIndex: index, stage: activeProfile.dpiStages[index])
+        let stage = activeProfile.dpiStages[index]
+        // Apply the concrete DPI as well: some devices ignore "select stage"
+        // (HID++ has no onboard stage list) and Logitech only exposes setDPI.
+        hidManager.setDPI(device: device, dpiX: stage.dpiX)
+        if device.protocolKind == .bragi {
+            hidManager.setDPIStage(device: device, stageIndex: index, stage: stage)
+        }
+    }
+
+    func setDeviceBrightness(_ percent: Int, for device: PeripheralState) {
+        hidManager.setBrightness(device: device, percent: percent)
     }
 
     func setPollingRate(_ rate: PollingRate, for device: PeripheralState) {
