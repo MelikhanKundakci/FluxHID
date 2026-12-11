@@ -12,6 +12,7 @@ public let legacyNXPUsagePages: Set<UInt32> = [0xFFC2, 0xFF00]
 /// Communication protocol family spoken by an attached HID device.
 public enum HIDProtocolKind: String, Codable, Sendable, Equatable {
     case bragi = "Bragi HID"
+    case hidpp = "HID++"
     case legacyNXP = "Legacy NXP"
     case standardHID = "Standard HID"
 }

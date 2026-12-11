@@ -72,8 +72,11 @@ final class HIDInterfaceEndpoint {
     }
 
     func sendOutputReport(_ bytes: [UInt8]) -> IOReturn {
+        sendOutputReport(bytes, reportID: 0)
+    }
+
+    func sendOutputReport(_ bytes: [UInt8], reportID: CFIndex) -> IOReturn {
         guard isOpen else { return kIOReturnNotOpen }
-        let reportID: CFIndex = 0
         return bytes.withUnsafeBufferPointer { buffer in
             guard let baseAddress = buffer.baseAddress else { return kIOReturnBadArgument }
             return IOHIDDeviceSetReport(

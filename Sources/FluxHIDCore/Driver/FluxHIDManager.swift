@@ -163,6 +163,8 @@ public final class FluxHIDManager: @unchecked Sendable {
 
     private let channelsLock = NSLock()
     private var channels: [String: any HIDChannelProtocol] = [:]
+    private var logitechChannels: [String: HIDPPChannel] = [:]
+    private var logitechSessions: [String: LogitechSession] = [:]
     private var passiveDescriptors: [String: HIDDeviceDescriptor] = [:]
     /// Strong IOHIDDevice refs per groupKey for read-only system telemetry
     /// (Bluetooth battery that macOS exposes but Bragi does not answer).
@@ -171,6 +173,7 @@ public final class FluxHIDManager: @unchecked Sendable {
     private var pollTimer: DispatchSourceTimer?
     private var dpiSyncTimer: DispatchSourceTimer?
     private var fastDPIProbeWorkItem: DispatchWorkItem?
+    private var fastLogitechProbeWorkItem: DispatchWorkItem?
     private var rgbTimer: DispatchSourceTimer?
     private let workQueue = DispatchQueue(label: "dev.fluxhid.hid.work", qos: .utility)
 
@@ -265,6 +268,9 @@ public final class FluxHIDManager: @unchecked Sendable {
 
         channelsLock.lock()
         channels.removeAll()
+        logitechChannels.values.forEach { $0.detachAll() }
+        logitechChannels.removeAll()
+        logitechSessions.removeAll()
         passiveDescriptors.removeAll()
         groupKeyDevices.removeAll()
         deviceToGroupKey.removeAll()
@@ -912,6 +918,33 @@ public final class FluxHIDManager: @unchecked Sendable {
         // battery/DPI never probed). If VID+page say Corsair Bragi, open and
         // probe directly like wired/dongle — battery then shows if the
         // device answers. Failure falls back to passive (see below).
+        if claimingDriver?.driverID == LogitechHIDPPDriver.identifier, claimsControl {
+            let endpoint = HIDInterfaceEndpoint(device: device, descriptor: desc)
+            let openResult = endpoint.open()
+            if openResult == kIOReturnSuccess {
+                channelsLock.lock()
+                let channel = logitechChannels[groupKey] ?? HIDPPChannel(groupKey: groupKey)
+                channel.onAnyReport = { [weak self] in
+                    self?.scheduleLogitechProbe(groupKey: groupKey)
+                }
+                channel.attachEndpoint(endpoint)
+                logitechChannels[groupKey] = channel
+                logitechSessions[groupKey] = LogitechSession(channel: channel, descriptor: desc)
+                groupKeyDevices[groupKey] = device
+                deviceToGroupKey[ptr] = (groupKey, false)
+                channelsLock.unlock()
+                logEvent(
+                    deviceName: desc.productName,
+                    kind: .connected,
+                    detail: String(format: "Logitech HID++ interface (page 0x%04X)", desc.primaryUsagePage)
+                )
+                workQueue.async { [weak self] in
+                    self?.probeAllChannels(fullMetadata: true)
+                }
+                return
+            }
+        }
+
         let isCorsairBragiBluetoothCandidate =
             desc.vendorID == corsairVendorID && desc.primaryUsagePage == bragiUsagePage
         if !claimsControl, isNewInterface {
@@ -1010,9 +1043,17 @@ public final class FluxHIDManager: @unchecked Sendable {
                     channels.removeValue(forKey: entry.key)
                 }
             } else if !entry.isBragi {
+                if let channel = logitechChannels[entry.key], channel.detachDevice(device) {
+                    logitechChannels.removeValue(forKey: entry.key)
+                    logitechSessions.removeValue(forKey: entry.key)
+                    groupKeyDevices.removeValue(forKey: entry.key)
+                    removedName = channel.groupKey
+                }
                 let stillHasOtherPassive = deviceToGroupKey.values.contains { $0.key == entry.key && !$0.isBragi }
                 if !stillHasOtherPassive {
-                    removedName = passiveDescriptors.removeValue(forKey: entry.key)?.productName
+                    if let name = passiveDescriptors.removeValue(forKey: entry.key)?.productName, removedName == nil {
+                        removedName = name
+                    }
                     groupKeyDevices.removeValue(forKey: entry.key)
                 }
             }
@@ -1035,11 +1076,39 @@ public final class FluxHIDManager: @unchecked Sendable {
         return channels[groupKey]
     }
 
-/// Bragi transaction session for a channel (Phase 4a). Sessions are
+    /// Bragi transaction session for a channel (Phase 4a). Sessions are
     /// stateless wrappers — safe to create per call; all state lives in
     /// the shared channel object.
     private func session(for channel: any HIDChannelProtocol) -> BragiSession {
         BragiSession(channel: channel)
+    }
+
+    /// HID++ battery status codes: 0 discharging, 1 charging, 2 full, 3 error.
+    private static func batteryStatus(fromHIDPP code: Int?) -> BatteryStatus {
+        switch code {
+        case 1: return .charging
+        case 2: return .full
+        case 0: return .discharging
+        default: return .unknown
+        }
+    }
+
+    private func logitechSession(for groupKey: String) -> LogitechSession? {
+        channelsLock.lock()
+        defer { channelsLock.unlock() }
+        return logitechSessions[groupKey]
+    }
+
+    private func scheduleLogitechProbe(groupKey: String) {
+        workQueue.async { [weak self] in
+            guard let self else { return }
+            self.fastLogitechProbeWorkItem?.cancel()
+            let item = DispatchWorkItem { [weak self] in
+                self?.probeAllChannels(fullMetadata: false)
+            }
+            self.fastLogitechProbeWorkItem = item
+            self.workQueue.asyncAfter(deadline: .now() + 0.1, execute: item)
+        }
     }
 
     private func probeAllChannels(fullMetadata: Bool) {
@@ -1156,6 +1225,65 @@ public final class FluxHIDManager: @unchecked Sendable {
                         )
                     )
                 }
+            }
+        }
+
+        // Logitech HID++ devices (Bolt/Unifying receivers and direct pairs).
+        channelsLock.lock()
+        let logitechSessionsSnapshot = logitechSessions
+        channelsLock.unlock()
+
+        for (groupKey, session) in logitechSessionsSnapshot {
+            let infos = session.probe()
+            guard !infos.isEmpty || session.isReceiverLike else { continue }
+            activeGroupKeys.insert(groupKey)
+            let descriptor = session.descriptor
+            let known = registry.describeDevice(vendorID: descriptor.vendorID, productID: descriptor.productID, fallbackName: descriptor.productName)
+
+            if session.isReceiverLike {
+                discovered.append(
+                    PeripheralState(
+                        id: "\(groupKey):receiver",
+                        dongleKey: groupKey,
+                        name: known.name,
+                        vid: descriptor.vendorID,
+                        pid: descriptor.productID,
+                        kind: .dongle,
+                        protocolKind: .hidpp,
+                        capabilities: DeviceCapabilities(ledZoneCount: 0),
+                        childId: 0,
+                        locationID: descriptor.locationID,
+                        serialNumber: descriptor.serialNumber,
+                        isConnected: !infos.isEmpty,
+                        lastSeen: Date()
+                    )
+                )
+            }
+
+            for info in infos {
+                let fallbackName = info.kind == .keyboard ? "Logitech Keyboard" : (info.kind == .mouse ? "Logitech Mouse" : "Logitech Device")
+                discovered.append(
+                    PeripheralState(
+                        id: "\(groupKey):hi\(info.index)",
+                        dongleKey: groupKey,
+                        name: info.name ?? fallbackName,
+                        vid: descriptor.vendorID,
+                        pid: descriptor.productID,
+                        kind: info.kind,
+                        protocolKind: .hidpp,
+                        capabilities: DeviceCapabilities(
+                            supportsBattery: info.batteryPercent != nil,
+                            ledZoneCount: 0
+                        ),
+                        childId: info.index,
+                        locationID: descriptor.locationID,
+                        serialNumber: descriptor.serialNumber,
+                        isConnected: true,
+                        batteryPercent: info.batteryPercent,
+                        batteryStatus: Self.batteryStatus(fromHIDPP: info.batteryStatusCode),
+                        lastSeen: Date()
+                    )
+                )
             }
         }
 

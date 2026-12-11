@@ -90,7 +90,7 @@ public final class DriverRegistry: @unchecked Sendable {
     private let lock = NSLock()
     private var drivers: [PeripheralDriver]
 
-    public init(drivers: [PeripheralDriver] = [CorsairBragiDriver()]) {
+    public init(drivers: [PeripheralDriver] = [CorsairBragiDriver(), LogitechHIDPPDriver()]) {
         self.drivers = drivers
     }
 

@@ -36,7 +36,15 @@ struct FluxHIDApp: App {
             }
         } label: {
             HStack(spacing: 4) {
-                Image(systemName: viewModel.menuBarSymbol)
+                if let logo = viewModel.menuBarIcon {
+                    Image(nsImage: logo)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 18, height: 18)
+                        .accessibilityLabel("FluxHID")
+                } else {
+                    Image(systemName: viewModel.menuBarSymbol)
+                }
                 if let badge = viewModel.menuBarTextBadge {
                     Text(badge)
                 }

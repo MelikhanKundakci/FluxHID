@@ -5,11 +5,11 @@ import XCTest
 private final class MockVendorDriver: PeripheralDriver, @unchecked Sendable {
     let driverID = "dev.fluxhid.driver.mock"
     let displayName = "Mock Vendor"
-    let supportedVendorIDs: Set<UInt16> = [0x046D]
+    let supportedVendorIDs: Set<UInt16> = [0x1234]
     let supportedUsagePages: Set<UInt32> = [0xFF00]
 
     func matches(vendorID: UInt16, productID: UInt16) -> Bool {
-        vendorID == 0x046D
+        vendorID == 0x1234
     }
 
     func describeDevice(vendorID: UInt16, productID: UInt16, fallbackName: String?) -> KnownHIDDevice {
@@ -25,10 +25,10 @@ final class DriverAndDiagnosticsTests: XCTestCase {
         let mock = MockVendorDriver()
         registry.register(mock)
         registry.register(mock) // Idempotent duplicate registration
-        XCTAssertEqual(registry.registeredDrivers().count, 2)
-        XCTAssertTrue(registry.allSupportedVendorIDs.contains(0x046D))
+        XCTAssertEqual(registry.registeredDrivers().count, 3)
+        XCTAssertTrue(registry.allSupportedVendorIDs.contains(0x1234))
 
-        let described = registry.describeDevice(vendorID: 0x046D, productID: 0xC08B, fallbackName: nil)
+        let described = registry.describeDevice(vendorID: 0x1234, productID: 0xC08B, fallbackName: nil)
         XCTAssertEqual(described.name, "Mock Mouse")
         XCTAssertEqual(described.kind, .mouse)
     }
@@ -48,7 +48,7 @@ final class DriverAndDiagnosticsTests: XCTestCase {
         let criteriaBefore = registry.allMatchingCriteria
         XCTAssertTrue(criteriaBefore.contains { $0.vendorID == corsairVendorID && $0.usagePage == bragiUsagePage })
         registry.register(MockVendorDriver())
-        XCTAssertTrue(registry.allMatchingCriteria.contains { $0.vendorID == 0x046D && $0.usagePage == 0xFF00 })
+        XCTAssertTrue(registry.allMatchingCriteria.contains { $0.vendorID == 0x1234 && $0.usagePage == 0xFF00 })
 
         let mock = MockVendorDriver()
         XCTAssertTrue(mock.claimsControlEndpoint(usagePage: 0xFF00, usage: 1) == false, "Mock must not claim Bragi control page")

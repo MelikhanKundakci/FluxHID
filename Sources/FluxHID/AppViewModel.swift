@@ -147,6 +147,17 @@ final class AppViewModel: ObservableObject {
     var rgbDevices: [PeripheralState] { deviceStore.rgbDevices }
     var batteryDevices: [PeripheralState] { deviceStore.batteryDevices }
 
+    /// App logo for the menu bar (falls back to the status symbol when the
+    /// icon is unavailable, e.g. `swift run` without a bundle).
+    var menuBarIcon: NSImage? {
+        guard let icon = NSImage(named: NSImage.applicationIconName)?.copy() as? NSImage else {
+            return nil
+        }
+        icon.size = NSSize(width: 18, height: 18)
+        icon.isTemplate = false
+        return icon
+    }
+
     var menuBarSymbol: String {
         if !icueStatus.activeHIDConflicts.isEmpty || !hubWarnings.isEmpty {
             return "exclamationmark.triangle.fill"

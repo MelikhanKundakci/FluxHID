@@ -1,0 +1,82 @@
+@testable import FluxHIDCore
+import XCTest
+
+final class HIDPPProtocolTests: XCTestCase {
+    func testBuildsShortAndLongRequests() {
+        let short = HIDPPProtocol.buildRequest(
+            deviceIndex: 0xFF, featureIndex: 0x00, functionID: 0, softwareID: 3,
+            parameters: [0x00, 0x00]
+        )
+        XCTAssertEqual(short[0], HIDPPProtocol.shortReportID)
+        XCTAssertEqual(short.count, 7)
+        XCTAssertEqual(short[3], 0x30) // function 0 | swID 3 << 4
+
+        let long = HIDPPProtocol.buildRequest(
+            deviceIndex: 1, featureIndex: 0x05, functionID: 1, softwareID: 2,
+            parameters: Array(repeating: 0xAA, count: 10)
+        )
+        XCTAssertEqual(long[0], HIDPPProtocol.longReportID)
+        XCTAssertEqual(long.count, 20)
+        XCTAssertEqual(long[3], 0x21)
+    }
+
+    func testParsesWithAndWithoutReportID() {
+        let packet = HIDPPProtocol.buildRequest(
+            deviceIndex: 0xFF, featureIndex: 0x04, functionID: 1, softwareID: 7
+        )
+        let withID = HIDPPProtocol.parse(packet)
+        let withoutID = HIDPPProtocol.parse(Array(packet.dropFirst()))
+        XCTAssertEqual(withID, withoutID)
+        XCTAssertEqual(withoutID?.deviceIndex, 0xFF)
+        XCTAssertEqual(withoutID?.featureIndex, 0x04)
+        XCTAssertEqual(withoutID?.functionID, 1)
+        XCTAssertEqual(withoutID?.softwareID, 7)
+        XCTAssertEqual(withoutID?.isNotification, false)
+    }
+
+    func testNotificationDetection() {
+        let notification = HIDPPProtocol.buildRequest(
+            deviceIndex: 1, featureIndex: 0x00, functionID: 0, softwareID: 0
+        )
+        XCTAssertEqual(HIDPPProtocol.parse(notification)?.isNotification, true)
+    }
+
+    func testFeatureIndexFromRootResponse() {
+        let found = HIDPPProtocol.Message(deviceIndex: 1, featureIndex: 0, functionID: 0, softwareID: 2, parameters: [0x04, 0x00, 0x00])
+        XCTAssertEqual(HIDPPProtocol.featureIndex(fromRootResponse: found), 0x04)
+        let missing = HIDPPProtocol.Message(deviceIndex: 1, featureIndex: 0, functionID: 0, softwareID: 2, parameters: [0x00, 0x00, 0x00])
+        XCTAssertNil(HIDPPProtocol.featureIndex(fromRootResponse: missing))
+    }
+
+    func testUnifiedBatteryParsing() {
+        let message = HIDPPProtocol.Message(deviceIndex: 1, featureIndex: 4, functionID: 1, softwareID: 2, parameters: [73, 0, 1])
+        XCTAssertEqual(HIDPPProtocol.parseUnifiedBattery(message), .init(percent: 73, statusCode: 0))
+        let invalid = HIDPPProtocol.Message(deviceIndex: 1, featureIndex: 4, functionID: 1, softwareID: 2, parameters: [200, 0, 0])
+        XCTAssertNil(HIDPPProtocol.parseUnifiedBattery(invalid))
+    }
+
+    func testLegacyBatteryParsing() {
+        let message = HIDPPProtocol.Message(deviceIndex: 2, featureIndex: 5, functionID: 0, softwareID: 1, parameters: [46, 45, 2, 1])
+        XCTAssertEqual(HIDPPProtocol.parseLegacyBattery(message), .init(percent: 46, statusCode: 2))
+    }
+
+    func testDeviceNameChunkDecoding() {
+        let message = HIDPPProtocol.Message(
+            deviceIndex: 1, featureIndex: 6, functionID: 1, softwareID: 2,
+            parameters: Array("MX Master 3S".utf8) + [0, 0, 0]
+        )
+        XCTAssertEqual(HIDPPProtocol.parseDeviceNameChunk(message), "MX Master 3S")
+    }
+
+    func testLogitechDriverClaimAndMatching() {
+        let driver = LogitechHIDPPDriver()
+        XCTAssertTrue(driver.matches(vendorID: 0x046D, productID: 0xC548))
+        XCTAssertTrue(driver.claimsControlEndpoint(usagePage: 0xFF00, usage: 1))
+        XCTAssertTrue(driver.claimsControlEndpoint(usagePage: 0xFF43, usage: 1))
+        XCTAssertFalse(driver.claimsControlEndpoint(usagePage: 0xFF42, usage: 1))
+
+        let registry = DriverRegistry()
+        XCTAssertNotNil(registry.driver(forVendorID: 0x046D, productID: 0xB034, usagePage: 0xFF00))
+        XCTAssertNil(registry.driver(forVendorID: 0x1B1C, productID: 0x2B32, usagePage: 0xFF43))
+    }
+}
