@@ -34,6 +34,26 @@ final class LogitechSession {
     /// follow-up requests are fast.
     private var isAwake = false
 
+    /// User-initiated writes: the device is awake because a button was just
+    /// pressed, so never block the serialized queue for the full wake-up
+    /// timeout (that made rapid DPI cycling feel laggy).
+    private func writeRequest(
+        deviceIndex: UInt8,
+        featureIndex: UInt8,
+        functionID: UInt8,
+        parameters: [UInt8] = []
+    ) -> HIDPPProtocol.Message? {
+        let response = channel.request(
+            deviceIndex: deviceIndex,
+            featureIndex: featureIndex,
+            functionID: functionID,
+            parameters: parameters,
+            timeout: 1.5
+        )
+        if response != nil { isAwake = true }
+        return response
+    }
+
     private func request(
         deviceIndex: UInt8,
         featureIndex: UInt8,
@@ -159,7 +179,7 @@ final class LogitechSession {
     /// Writes sensor 0 DPI. Returns true when the device acknowledged.
     func setDPI(deviceIndex: UInt8, dpi: Int) -> Bool {
         guard let feature = featureIndex(.adjustableDpi, deviceIndex: deviceIndex) else { return false }
-        let ok = request(
+        let ok = writeRequest(
             deviceIndex: deviceIndex,
             featureIndex: feature,
             functionID: 3,
@@ -226,6 +246,12 @@ final class LogitechSession {
         return hz
     }
 
+    /// Records a DPI we just wrote so the next render uses it without an
+    /// immediate (radio-heavy) probe.
+    func noteDPIWritten(deviceIndex: UInt8, dpi: Int) {
+        dpiCache[deviceIndex] = dpi
+    }
+
     func setReportRate(deviceIndex: UInt8, hz: Int) -> Bool {
         guard let feature = featureIndex(.reportRate, deviceIndex: deviceIndex),
               let ms = HIDPPProtocol.reportRateMilliseconds(forHz: hz) else { return false }
@@ -233,7 +259,7 @@ final class LogitechSession {
            !HIDPPProtocol.supportsReportRate(listResponse.parameters.first, milliseconds: ms) {
             return false
         }
-        return request(
+        return writeRequest(
             deviceIndex: deviceIndex,
             featureIndex: feature,
             functionID: 2,

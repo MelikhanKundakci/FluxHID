@@ -345,9 +345,11 @@ public final class FluxHIDManager: @unchecked Sendable {
                 guard let self, let session = self.logitechSession(for: device.dongleKey) else { return }
                 let applied = session.setDPI(deviceIndex: device.childId, dpi: targetDPI)
                 if applied {
-                    self.logEvent(deviceName: device.name, kind: .info, detail: "HID++ DPI \(dpiX)")
+                    session.noteDPIWritten(deviceIndex: device.childId, dpi: targetDPI)
+                    self.applyLogitechDPIToState(groupKey: device.dongleKey, childId: device.childId, dpi: targetDPI)
+                    self.logEvent(deviceName: device.name, kind: .info, detail: "HID++ DPI \(targetDPI)")
+                    self.scheduleLogitechSessionProbe(groupKey: device.dongleKey)
                 }
-                self.probeLogitechSessions()
             }
             return
         }
@@ -369,8 +371,11 @@ public final class FluxHIDManager: @unchecked Sendable {
         if device.protocolKind == .hidpp {
             logitechQueue.async { [weak self] in
                 guard let self, let session = self.logitechSession(for: device.dongleKey) else { return }
-                _ = session.setDPI(deviceIndex: device.childId, dpi: stage.dpiX)
-                self.probeLogitechSessions()
+                if session.setDPI(deviceIndex: device.childId, dpi: stage.dpiX) {
+                    session.noteDPIWritten(deviceIndex: device.childId, dpi: stage.dpiX)
+                    self.applyLogitechDPIToState(groupKey: device.dongleKey, childId: device.childId, dpi: stage.dpiX)
+                    self.scheduleLogitechSessionProbe(groupKey: device.dongleKey)
+                }
             }
             return
         }
@@ -414,7 +419,7 @@ public final class FluxHIDManager: @unchecked Sendable {
                     kind: applied ? .info : .timeout,
                     detail: "HID++ report rate \(rate.shortLabel)"
                 )
-                self.probeLogitechSessions()
+                self.scheduleLogitechSessionProbe(groupKey: device.dongleKey)
             }
             return
         }
@@ -462,7 +467,7 @@ public final class FluxHIDManager: @unchecked Sendable {
             logitechQueue.async { [weak self] in
                 guard let self, let session = self.logitechSession(for: device.dongleKey) else { return }
                 _ = session.setBacklight(deviceIndex: device.childId, percent: clamped)
-                self.probeLogitechSessions()
+                self.scheduleLogitechSessionProbe(groupKey: device.dongleKey)
             }
             return
         }
@@ -868,7 +873,7 @@ public final class FluxHIDManager: @unchecked Sendable {
     private func startLogitechProbeTimer() {
         logitechProbeTimer?.cancel()
         let timer = DispatchSource.makeTimerSource(queue: logitechQueue)
-        timer.schedule(deadline: .now() + .seconds(2), repeating: .seconds(20))
+        timer.schedule(deadline: .now() + .seconds(2), repeating: .seconds(60))
         timer.setEventHandler { [weak self] in
             self?.probeLogitechSessions()
         }
@@ -912,12 +917,28 @@ public final class FluxHIDManager: @unchecked Sendable {
     /// state. Re-probe the session (debounced, at most every 5 s) so DPI,
     /// backlight and battery changes show up without waiting for the 20 s
     /// poll. All state stays confined to `logitechQueue`.
+    /// Optimistic UI update after a successful DPI write; the debounced
+    /// session probe verifies it later without blocking rapid cycling.
+    private func applyLogitechDPIToState(groupKey: String, childId: UInt8, dpi: Int) {
+        channelsLock.lock()
+        var snapshot = currentDevices
+        var changed = false
+        for index in snapshot.indices
+        where snapshot[index].dongleKey == groupKey && snapshot[index].childId == childId {
+            if snapshot[index].dpiX != dpi { snapshot[index].dpiX = dpi; changed = true }
+            if snapshot[index].dpiY != dpi { snapshot[index].dpiY = dpi; changed = true }
+        }
+        if changed { currentDevices = snapshot }
+        channelsLock.unlock()
+        if changed { onDevicesChanged?(snapshot) }
+    }
+
     private func scheduleLogitechSessionProbe(groupKey: String) {
         logitechQueue.async { [weak self] in
             guard let self else { return }
             self.logitechFastProbeItems[groupKey]?.cancel()
             let now = CFAbsoluteTimeGetCurrent()
-            if let last = self.lastLogitechFastProbe[groupKey], now - last < 5 { return }
+            if let last = self.lastLogitechFastProbe[groupKey], now - last < 10 { return }
             let item = DispatchWorkItem { [weak self] in
                 guard let self else { return }
                 self.lastLogitechFastProbe[groupKey] = CFAbsoluteTimeGetCurrent()

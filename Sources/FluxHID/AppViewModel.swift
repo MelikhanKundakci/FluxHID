@@ -442,7 +442,7 @@ final class AppViewModel: ObservableObject {
     /// Steps every DPI-capable mouse through the profile's five stages
     /// (a CGEventTap cannot tell which physical mouse fired the button).
     private func applyDPIStageAction(_ action: MouseButtonAction) {
-        let targets = mice.filter { $0.capabilities.supportsDPI }
+        let targets = mice.filter { $0.isConnected && $0.capabilities.supportsDPI }
         let stages = activeProfile.dpiStages.map(\.dpiX)
         guard !targets.isEmpty, !stages.isEmpty else { return }
         let ascending = Array(Set(stages)).sorted()
@@ -472,7 +472,7 @@ final class AppViewModel: ObservableObject {
         // A CGEventTap cannot tell which physical mouse produced a button
         // event, so apply the sniper DPI to every DPI-capable mouse and
         // restore each one individually.
-        let targets = mice.filter { $0.capabilities.supportsDPI }
+        let targets = mice.filter { $0.isConnected && $0.capabilities.supportsDPI }
         if active {
             for mouse in targets where preSniperDPIs[mouse.id] == nil {
                 preSniperDPIs[mouse.id] = mouse.dpiX ?? activeProfile.dpiStages.first?.dpiX ?? 1600
