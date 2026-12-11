@@ -26,7 +26,9 @@ Vendor suites on macOS frequently suffer from memory leaks, background HID packe
 - **Multi-Device Menu Bar Battery:** Display live battery percentages for all wireless devices (`M 49% · K 84%`), selected devices only, primary only, or icon only.
 - **Universal Native Back/Forward Navigation:** Built-in layout-independent Back/Forward actions (`Navigate Back` / `Navigate Forward`) for mouse side buttons — works seamlessly across Safari, Chrome, Finder, and German/US/ISO keyboard layouts.
 - **Anti-Chatter (Double-Typing Fix):** Global and per-key debounce filter (`0–120 ms`) via `CGEventTap` without breaking macOS key hold auto-repeat.
-- **True macOS Mouse Fixes:** Disable pointer acceleration (linear tracking), reverse mouse wheel scroll **without** changing your MacBook Trackpad, and remap side/middle buttons to system actions, Sniper DPI, or custom macros.
+- **True macOS Mouse Fixes:** Disable pointer acceleration (linear tracking), reverse mouse wheel scroll **without** changing your MacBook Trackpad, and remap side/middle/vendor buttons to system actions, Sniper DPI, macros, **recorded keyboard shortcuts**, or **apps/URLs**.
+- **Per-Device Bindings & DPI:** Button bindings, DPI stages and Sniper DPI are stored per mouse (with the profile as fallback). A HID-activity attribution layer picks the right device even though a CGEventTap cannot identify its source.
+- **macOS Action Catalog:** Mission Control, App Exposé, Spaces, screenshots, Lock Screen, media/brightness keys, window/tab shortcuts, clipboard/undo, profile cycling with a short on-screen banner, and a searchable, categorized picker.
 - **Full Bragi & K65 PLUS `0x6D60` RGB Engine:** Live RGB preview, Hardware/Onboard mode, Solid Color, Rainbow Wave, Breathing, Color Cycle, Battery Indicator, Off, Brightness, and Sync All Devices.
 - **Extensible `PeripheralDriver` Architecture:** Built-in `CorsairBragiDriver` plus a clean `PeripheralDriver` protocol & `DriverRegistry` so contributors can add Logitech HID++, Keychron, or other vendors easily ([docs/ADDING_A_DRIVER.md](docs/ADDING_A_DRIVER.md)).
 - **Multilingual UI:** Defaults to English (or auto-detects macOS system language for English & German) with an instant switcher.
@@ -45,6 +47,8 @@ Vendor suites on macOS frequently suffer from memory leaks, background HID packe
 | Software Anti-Chatter (Double-Typing Debounce) | ✅ Global + Per-Key | ❌ Not included |
 | Mouse-Only Reverse Scroll (Trackpad Untouched) | ✅ Yes | ❌ Coupled to Trackpad |
 | Disable macOS Mouse Acceleration (Linear Mode) | ✅ Yes | ❌ Not included |
+| Per-Device Button Bindings, DPI Stages & Sniper DPI | ✅ Yes | ❌ Shared profile |
+| Custom Shortcuts / Open App or URL on Mouse Buttons | ✅ Yes | ⚠️ Limited |
 | 5 Editable DPI Stages + Sniper DPI + X/Y Split | ✅ Yes | ✅ Yes |
 | Per-App Automatic Profile Switching + JSON Export | ✅ Yes | ✅ Yes |
 | 2.4 GHz USB Hub Co-Location Diagnostics | ✅ Yes | ❌ Not included |
@@ -69,20 +73,34 @@ Supported over **Bolt/Unifying receivers** (multiplexed device indexes) and
 own feature table (`0x0001`):
 - **Telemetry:** device name (`0x0005`), unified/legacy battery (`0x1004`, `0x1000`)
 - **Mice:** DPI read/write (`0x2201`) bounded by the device-reported DPI list,
-  report rate (`0x8060`) where the device advertises it
+  report rate (`0x8060`/`0x8061`) where the device advertises it, SmartShift
+  mode/threshold/torque (`0x2111`, legacy `0x2110`), model ID and firmware
+  via `0x0003`
 - **Keyboards:** white backlight read/write (`0x1982`) including live updates
   when brightness is changed with the keyboard's Fn keys
-- **Buttons:** the universal remapper covers standard mouse buttons; Logitech
-  mice also get the five DPI-stage actions (up/down/cycle) and Sniper DPI
-- **Live updates:** HID++ notifications refresh the UI without polling
+- **Buttons:** the universal remapper covers standard mouse buttons and
+  Logitech's vendor-reported extras, per device; DPI up/down/cycle and
+  per-device Sniper DPI are available too
+- **Live updates:** HID++ notifications refresh DPI/backlight/battery without
+  polling; the feature table (`0x0001`) gates everything that is shown
 
 Live-verified: **MX Master 3S** and **MX Keys S** over Bolt and Bluetooth.
 The MX Master 3S exposes no adjustable report rate (fixed ~125 Hz) — the
 control is hidden for such devices. Other HID++ devices are probed
 generically; unsupported features are not shown.
 
-**Razer:** not live-verified (no hardware available); no support is claimed
-until tested with a real device.
+### Support status
+
+| Vendor | Verified live | Notes |
+| --- | --- | --- |
+| Corsair (`0x1B1C`) | ✅ IRONCLAW RGB WIRELESS SE, K65 PLUS WIRELESS, Slipstream receivers | DPI/RGB/polling/battery; Bluetooth: battery via macOS fallback, RGB/DPI gated |
+| Logitech (`0x046D`) | ✅ MX Master 3S, MX Keys S over Bolt and Bluetooth | HID++ 2.0; MX Master 3S has no adjustable report rate (~125 Hz) |
+| Razer | ❌ no hardware available | Input engine works; vendor protocol not claimed or live-tested |
+
+**Known limits:** Corsair RGB/DPI generally require the vendor interface
+(USB or Slipstream); Bluetooth exposes battery only where macOS does.
+Logitech's feature set depends on the device's HID++ table. Community builds
+are not notarized (see Gatekeeper note below).
 
 ---
 

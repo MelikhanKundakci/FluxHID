@@ -104,7 +104,11 @@ on `.v5` until needed.
   1.5 s so rapid DPI cycling never queues multi-second requests.
 - **Discovery:** the `0x0001` feature table is read once per connection and
   fills the feature-index cache. Capabilities and queries are gated on it,
-  so unsupported features are neither shown nor probed.
+  so unsupported features are neither shown nor probed. It is only cached
+  when complete; partial reads retry on the next awake probe.
+- **Feature set:** report rate prefers `0x8061` (125–2000 Hz represented),
+  SmartShift prefers `0x2111` with `0x2110` fallback, and `0x0003` supplies
+  model ID plus the main firmware entity.
 - **Writes are optimistic:** DPI changes update the visible state and a
   debounced probe verifies them later; notifications (backlight, device
   activity) refresh state without waiting for the 60 s poll.
@@ -112,15 +116,40 @@ on `.v5` until needed.
   never on the Bragi `workQueue`, so sleep/wake latency cannot block
   Corsair I/O.
 
+## 4c. Input actions, per-device bindings and phantom guard
+
+- **Device attribution:** a `CGEventTap` carries no source device. The
+  manager opens each standard mouse interface read-only and records the
+  last HID activity in `MouseButtonPressTracker`; the decision engine uses
+  that key to resolve per-device bindings and Sniper DPI. Attribution is a
+  best-effort heuristic (last active mouse within 350 ms).
+- **Per-device state:** button overrides, dynamically added buttons, vendor
+  buttons, DPI stages and Sniper DPI are keyed by the device's group/serial
+  identity in `DeviceProfile`, with the shared profile as fallback. Legacy
+  profile-wide entries are migrated once to the matching device.
+- **Action payloads:** `MouseButtonBinding` optionally carries a recorded
+  `KeyShortcut` or an open target (app path, bundle ID or URL). The engine
+  emits dedicated side effects; the interceptor posts the shortcut (tagged
+  as synthetic) or opens the target. Vendor buttons use the same executor.
+- **Phantom guard:** mode switches and receiver re-enumeration can produce
+  bursty button reports. The tap is started before HID interfaces open,
+  side/middle buttons are swallowed for 3 s after start and 2.5 s after a
+  new device, and around Bragi software/hardware mode writes. More than two
+  presses of the same button within 1.2 s block it for 2 s. On quit the tap
+  stays alive (guarded) until hardware-mode restore finished.
+- **Profile banner:** `ProfileSwitchBanner` shows a short non-activating
+  panel under the menu bar on manual, app-linked or mouse-button profile
+  changes.
+
 ## 5. Bluetooth notes (Phase 6)
 
-- **Corsair Bragi via Bluetooth (best-effort since the 2026-12 add-on):**
-  paired devices may not receive a registry control claim, so they used to
-  land in the passive list (kind known, battery/DPI never probed — the
-  observed "no battery via Bluetooth"). `handleDeviceMatched` now also
-  opens Corsair VID + `0xFF42` endpoints directly and probes them like
-  wired/dongle; open-failure falls back to passive. **Not live-verified**
-  until tested with real Corsair hardware over Bluetooth (MX matrix below).
+- **Corsair Bragi via Bluetooth (best-effort):** paired devices may not
+  receive a registry control claim, so they used to land in the passive
+  list. `handleDeviceMatched` opens Corsair VID + `0xFF42` endpoints
+  directly; open-failure falls back to passive and the system battery
+  reader. Verified: battery over Bluetooth (macOS fallback); RGB/DPI over
+  Bluetooth remain capability-gated because many devices expose no vendor
+  interface there.
 - **Logitech:** Bolt/Unifying (receiver multiplex, `deviceIndex`,
   HID++ feature discovery) vs. direct Bluetooth (single gepaired HID
   device, no multiplex) are separate transports. Both are live-verified

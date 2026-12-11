@@ -149,3 +149,12 @@ physical hardware in CI.
   - `./scripts/build-app.sh` builds a valid Universal Binary (`arm64` + `x86_64`).
   - New UI strings are added to `L10n.swift` for *every* language in `L10n.tables` (EN is the automatic fallback; the parity test enforces completeness).
   - No `Co-authored-by` trailers; commits are authored by the contributor only.
+
+
+## Reference: HID++ feature tables
+
+The Logitech implementation (`LogitechSession` + `HIDPPProtocol`) reads the
+`0x0001` feature table once per connection, gates every capability on it,
+and keeps per-device state keyed by device identity. Use it as the reference
+for a second vendor: discovery first, then pure codecs, then a serialized
+session, then UI capabilities.

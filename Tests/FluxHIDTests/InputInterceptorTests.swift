@@ -1,4 +1,5 @@
 @_spi(Testing) import FluxHIDCore
+@testable import FluxHIDCore
 import CoreGraphics
 import Foundation
 import XCTest
@@ -360,6 +361,60 @@ final class InputInterceptorTests: XCTestCase {
         XCTAssertNil(interceptor.handleOtherMouseEventForTesting(type: .otherMouseDown, event: other))
         drainMainQueue()
         XCTAssertFalse(sniperActivated, "Device B must fall back to the shared binding")
+    }
+
+    // MARK: Custom actions and phantom guard
+
+    func testCustomShortcutAndOpenTargetEffects() {
+        var profile = DeviceProfile()
+        let shortcut = KeyShortcut(keyCode: 2, modifiers: CGEventFlags.maskCommand.rawValue)
+        profile.setBinding(
+            MouseButtonBinding(action: .customShortcut, shortcut: shortcut),
+            forMouseButton: 3,
+            deviceKey: "device-a"
+        )
+        let snapshot = InputDecisionEngine.Snapshot(
+            profile: profile,
+            macrosByID: [:],
+            isCapturingMouseButton: false,
+            activeMouseDeviceKey: "device-a"
+        )
+        let down = otherMouseEvent(buttonNumber: 3, down: true)
+        let (effects, decision) = InputDecisionEngine.decide(
+            type: .otherMouseDown,
+            event: down,
+            snapshot: snapshot,
+            chatter: KeyChatterFilter()
+        )
+        XCTAssertTrue(effects.contains(.sendShortcut(shortcut)))
+        if case .swallow = decision {} else { XCTFail("Shortcut action must be swallowed") }
+
+        profile.setBinding(
+            MouseButtonBinding(action: .openTarget, openTarget: "https://example.com"),
+            forMouseButton: 4,
+            deviceKey: "device-a"
+        )
+        let openSnapshot = InputDecisionEngine.Snapshot(
+            profile: profile,
+            macrosByID: [:],
+            isCapturingMouseButton: false,
+            activeMouseDeviceKey: "device-a"
+        )
+        let openDown = otherMouseEvent(buttonNumber: 4, down: true)
+        let (openEffects, _) = InputDecisionEngine.decide(
+            type: .otherMouseDown,
+            event: openDown,
+            snapshot: openSnapshot,
+            chatter: KeyChatterFilter()
+        )
+        XCTAssertTrue(openEffects.contains(.openTarget("https://example.com")))
+    }
+
+    func testMouseButtonGuardSwallowsPhantomButtons() {
+        let interceptor = makeInterceptor()
+        interceptor.suppressMouseButtons(for: 5)
+        let phantom = otherMouseEvent(buttonNumber: 3, down: true)
+        XCTAssertNil(interceptor.handleOtherMouseEventForTesting(type: .otherMouseDown, event: phantom))
     }
 
 }
