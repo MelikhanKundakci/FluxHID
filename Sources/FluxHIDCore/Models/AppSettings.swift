@@ -64,6 +64,35 @@ public enum MenuBarBatteryDisplay: String, Codable, Sendable, CaseIterable, Iden
 }
 
 /// Persistent user configuration for FluxHID.
+/// Protection against bursty phantom side-button reports.
+public enum MouseBurstProtection: String, Codable, Sendable, CaseIterable, Identifiable {
+    case off
+    case balanced
+    case strict
+
+    public var id: String { rawValue }
+
+    public var maxPressesInWindow: Int {
+        switch self {
+        case .off: return Int.max
+        case .balanced: return 3
+        case .strict: return 1
+        }
+    }
+
+    public var lockSeconds: TimeInterval {
+        switch self {
+        case .off: return 0
+        case .balanced: return 15
+        case .strict: return 10
+        }
+    }
+
+    public func displayName(in language: AppLanguage = .english) -> String {
+        L10n.tr("burstProtection.\(rawValue)", lang: language)
+    }
+}
+
 public struct AppSettings: Codable, Equatable, Sendable {
     public var language: AppLanguage
     public var profiles: [DeviceProfile]
@@ -76,6 +105,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var pollIntervalSeconds: Int
     public var menuBarBatteryDisplay: MenuBarBatteryDisplay
     public var menuBarSelectedDeviceIDs: [String]
+    public var mouseBurstProtection: MouseBurstProtection
 
     enum CodingKeys: String, CodingKey {
         case language
@@ -89,6 +119,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         case pollIntervalSeconds
         case menuBarBatteryDisplay
         case menuBarSelectedDeviceIDs
+        case mouseBurstProtection
     }
 
     public init(
@@ -102,7 +133,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
         launchAtLogin: Bool = false,
         pollIntervalSeconds: Int = 30,
         menuBarBatteryDisplay: MenuBarBatteryDisplay = .allDevices,
-        menuBarSelectedDeviceIDs: [String] = []
+        menuBarSelectedDeviceIDs: [String] = [],
+        mouseBurstProtection: MouseBurstProtection = .balanced
     ) {
         let nonEmptyProfiles = profiles.isEmpty ? DeviceProfile.defaultStarterProfiles() : profiles
         self.language = language
@@ -116,6 +148,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         self.pollIntervalSeconds = pollIntervalSeconds
         self.menuBarBatteryDisplay = menuBarBatteryDisplay
         self.menuBarSelectedDeviceIDs = menuBarSelectedDeviceIDs
+        self.mouseBurstProtection = mouseBurstProtection
     }
 
     public init(from decoder: Decoder) throws {
@@ -134,6 +167,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         self.pollIntervalSeconds = try container.decodeIfPresent(Int.self, forKey: .pollIntervalSeconds) ?? 30
         self.menuBarBatteryDisplay = try container.decodeIfPresent(MenuBarBatteryDisplay.self, forKey: .menuBarBatteryDisplay) ?? .allDevices
         self.menuBarSelectedDeviceIDs = try container.decodeIfPresent([String].self, forKey: .menuBarSelectedDeviceIDs) ?? []
+        self.mouseBurstProtection = try container.decodeIfPresent(MouseBurstProtection.self, forKey: .mouseBurstProtection) ?? .balanced
     }
 
     public var activeProfile: DeviceProfile {

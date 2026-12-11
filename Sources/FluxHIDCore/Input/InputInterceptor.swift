@@ -188,6 +188,7 @@ public final class InputInterceptor: @unchecked Sendable {
         var blockedUntil: CFAbsoluteTime = 0
     }
     private var mouseBurstStates: [Int64: MouseBurstState] = [:]
+    private var burstProtection: MouseBurstProtection = .balanced
 
     private var lock = os_unfair_lock_s()
     private var profile: DeviceProfile
@@ -323,6 +324,12 @@ public final class InputInterceptor: @unchecked Sendable {
     }
 
     /// Extends the startup/reconnect guard (e.g. when a device is re-added).
+    public func setBurstProtection(_ protection: MouseBurstProtection) {
+        os_unfair_lock_lock(&lock)
+        burstProtection = protection
+        os_unfair_lock_unlock(&lock)
+    }
+
     public func suppressMouseButtons(for seconds: TimeInterval) {
         os_unfair_lock_lock(&lock)
         mouseButtonGuardUntil = max(mouseButtonGuardUntil, CFAbsoluteTimeGetCurrent() + seconds)
@@ -449,34 +456,36 @@ public final class InputInterceptor: @unchecked Sendable {
                 return nil
             }
             if type == .otherMouseDown {
-                let now = CFAbsoluteTimeGetCurrent()
-                var state = mouseBurstStates[mouseButton] ?? MouseBurstState()
-                if now < state.blockedUntil {
-                    mouseBurstStates[mouseButton] = state
-                    if NavDebugLog.isEnabled {
-                        NavDebugLog.log("burst suppressed button=\(mouseButton)")
+                os_unfair_lock_lock(&lock)
+                let protection = burstProtection
+                os_unfair_lock_unlock(&lock)
+                if protection != .off {
+                    let now = CFAbsoluteTimeGetCurrent()
+                    var state = mouseBurstStates[mouseButton] ?? MouseBurstState()
+                    if now < state.blockedUntil {
+                        mouseBurstStates[mouseButton] = state
+                        if NavDebugLog.isEnabled {
+                            NavDebugLog.log("burst suppressed button=\(mouseButton)")
+                        }
+                        return nil
                     }
-                    return nil
-                }
-                if now - state.lastDown < 1.2 {
-                    state.countInWindow += 1
-                } else {
-                    state.countInWindow = 1
-                }
-                state.lastDown = now
-                if state.countInWindow > 1 {
-                    // A repeated phantom stream must not keep navigating in
-                    // the background; lock the button for a while instead of
-                    // a short cooldown.
-                    state.blockedUntil = now + 10.0
-                    state.countInWindow = 0
-                    mouseBurstStates[mouseButton] = state
-                    if NavDebugLog.isEnabled {
-                        NavDebugLog.log("burst blocked button=\(mouseButton)")
+                    if now - state.lastDown < 1.2 {
+                        state.countInWindow += 1
+                    } else {
+                        state.countInWindow = 1
                     }
-                    return nil
+                    state.lastDown = now
+                    if state.countInWindow > protection.maxPressesInWindow {
+                        state.blockedUntil = now + protection.lockSeconds
+                        state.countInWindow = 0
+                        mouseBurstStates[mouseButton] = state
+                        if NavDebugLog.isEnabled {
+                            NavDebugLog.log("burst blocked button=\(mouseButton) level=\(protection.rawValue)")
+                        }
+                        return nil
+                    }
+                    mouseBurstStates[mouseButton] = state
                 }
-                mouseBurstStates[mouseButton] = state
             }
         }
         if NavDebugLog.isEnabled,
