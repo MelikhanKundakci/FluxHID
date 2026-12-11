@@ -248,6 +248,7 @@ public final class FluxHIDManager: @unchecked Sendable {
     /// only stick there). Kept alive periodically.
     private var softwareModeDeviceIDs: Set<String> = []
     private var bragiKeepAliveTimer: DispatchSourceTimer?
+    private var smartShiftSyncTimer: DispatchSourceTimer?
     private var activeRGBConfig: RGBConfig = RGBConfig()
     private var rgbPhase: Double = 0.0
     private var isStarted = false
@@ -301,6 +302,7 @@ public final class FluxHIDManager: @unchecked Sendable {
         startPollingTimer(intervalSeconds: currentPollInterval)
         startMouseDPISyncTimer()
         startBragiKeepAliveTimer()
+        startSmartShiftSyncTimer()
         startLogitechProbeTimer()
         registerPowerObservers()
     }
@@ -317,6 +319,8 @@ public final class FluxHIDManager: @unchecked Sendable {
         dpiSyncTimer = nil
         bragiKeepAliveTimer?.cancel()
         bragiKeepAliveTimer = nil
+        smartShiftSyncTimer?.cancel()
+        smartShiftSyncTimer = nil
         fastDPIProbeWorkItem?.cancel()
         fastDPIProbeWorkItem = nil
         rgbTimer?.cancel()
@@ -496,12 +500,16 @@ public final class FluxHIDManager: @unchecked Sendable {
                 threshold: threshold,
                 torque: torque
             )
-            self.logEvent(
-                deviceName: device.name,
-                kind: applied ? .info : .timeout,
-                detail: "SmartShift \(applied ? "updated" : "failed")"
-            )
-            self.scheduleLogitechSessionProbe(groupKey: device.dongleKey)
+            if let status = applied {
+                self.applySmartShiftToState(
+                    groupKey: device.dongleKey,
+                    childId: device.childId,
+                    status: status
+                )
+                self.logEvent(deviceName: device.name, kind: .info, detail: "SmartShift updated")
+            } else {
+                self.logEvent(deviceName: device.name, kind: .timeout, detail: "SmartShift write failed")
+            }
         }
     }
 
@@ -1142,6 +1150,59 @@ public final class FluxHIDManager: @unchecked Sendable {
         channelsLock.lock()
         softwareModeDeviceIDs.insert(device.id)
         channelsLock.unlock()
+    }
+
+    private func startSmartShiftSyncTimer() {
+        smartShiftSyncTimer?.cancel()
+        let timer = DispatchSource.makeTimerSource(queue: logitechQueue)
+        timer.schedule(deadline: .now() + .seconds(2), repeating: .seconds(2))
+        timer.setEventHandler { [weak self] in
+            guard let self else { return }
+            self.channelsLock.lock()
+            let devices = self.currentDevices.filter {
+                $0.protocolKind == .hidpp && $0.capabilities.supportsSmartShift
+            }
+            let sessions = self.logitechSessions
+            self.channelsLock.unlock()
+            for device in devices {
+                guard let session = sessions[device.dongleKey], session.isPollingAwake else { continue }
+                if let status = session.pollSmartShift(deviceIndex: device.childId) {
+                    self.applySmartShiftToState(
+                        groupKey: device.dongleKey,
+                        childId: device.childId,
+                        status: status
+                    )
+                }
+            }
+        }
+        timer.resume()
+        smartShiftSyncTimer = timer
+    }
+
+    private func applySmartShiftToState(
+        groupKey: String,
+        childId: UInt8,
+        status: HIDPPProtocol.SmartShiftStatus
+    ) {
+        channelsLock.lock()
+        var snapshot = currentDevices
+        var changed = false
+        let mode = SmartShiftMode(rawValue: status.mode)
+        for index in snapshot.indices
+        where snapshot[index].dongleKey == groupKey && snapshot[index].childId == childId {
+            if snapshot[index].smartShiftMode != mode { snapshot[index].smartShiftMode = mode; changed = true }
+            if snapshot[index].smartShiftThreshold != status.threshold {
+                snapshot[index].smartShiftThreshold = status.threshold
+                changed = true
+            }
+            if snapshot[index].smartShiftTorque != status.torque {
+                snapshot[index].smartShiftTorque = status.torque
+                changed = true
+            }
+        }
+        if changed { currentDevices = snapshot }
+        channelsLock.unlock()
+        if changed { onDevicesChanged?(snapshot) }
     }
 
     private func startMouseDPISyncTimer() {

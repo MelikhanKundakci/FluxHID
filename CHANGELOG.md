@@ -24,6 +24,9 @@
   within 1.2 s block that button for 2 s (standard and vendor buttons).
 - Suppress mouse buttons around Bragi mode switches (software/hardware)
   and migrate legacy profile-wide extra buttons to the first mouse only.
+- A rapid double-press of the same mouse button (two events in 1.2 s)
+  now locks that button for 10 s; phantom repeat streams can no longer
+  keep navigating in the background.
 
 - Ignore side/middle mouse button events for 2 s after the tap starts and
   1.5 s after a device is re-added. Phantom reports from re-enumerating
@@ -50,7 +53,9 @@
 ### Logitech: SmartShift, extended report rate, device info
 - SmartShift mode (free spin/ratchet), release threshold and tunable
   ratchet force via `0x2111` (legacy `0x2110` fallback), shown in the
-  Mouse tab.
+  Mouse tab. Writes apply the device's echoed status immediately, and a
+  2 s SmartShift-only poll reflects wheel-button changes without a full
+  probe.
 - Prefer `0x8061` extended report rate (125–2000 Hz represented) over
   the legacy `0x8060` interval interface.
 - Read `0x0003` device information: model ID and main firmware entity,

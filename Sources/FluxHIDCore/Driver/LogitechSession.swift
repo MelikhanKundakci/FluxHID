@@ -363,7 +363,7 @@ final class LogitechSession {
     }
 
     /// SmartShift status (0x2111 preferred, 0x2110 fallback).
-    private func smartShiftStatus(index: UInt8) -> HIDPPProtocol.SmartShiftStatus? {
+    private func smartShiftStatus(index: UInt8, timeout: TimeInterval? = nil) -> HIDPPProtocol.SmartShiftStatus? {
         guard let featureID = smartShiftFeatureID(index: index),
               let feature = featureIndex(
                 featureID == HIDPPProtocol.Feature.smartShiftEnhanced.rawValue ? .smartShiftEnhanced : .smartShift,
@@ -376,10 +376,14 @@ final class LogitechSession {
                let caps = request(deviceIndex: index, featureIndex: feature, functionID: 0, parameters: [0x00, 0x00, 0x00]) {
                 torqueSupportByDevice[index] = HIDPPProtocol.parseSmartShiftEnhancedCapabilities(caps) ?? false
             }
-            guard let status = request(deviceIndex: index, featureIndex: feature, functionID: 1, parameters: [0x00, 0x00, 0x00]),
+            let statusResponse = timeout.map {
+                channel.request(deviceIndex: index, featureIndex: feature, functionID: 1, timeout: $0)
+            } ?? request(deviceIndex: index, featureIndex: feature, functionID: 1, parameters: [0x00, 0x00, 0x00])
+            guard let status = statusResponse,
                   var parsed = HIDPPProtocol.parseSmartShiftEnhancedStatus(status) else {
                 return nil
             }
+            if timeout != nil { isAwake = true }
             parsed = HIDPPProtocol.SmartShiftStatus(
                 mode: parsed.mode,
                 threshold: parsed.threshold,
@@ -388,9 +392,11 @@ final class LogitechSession {
             )
             return parsed
         }
-        guard let status = request(deviceIndex: index, featureIndex: feature, functionID: 0, parameters: [0x00, 0x00, 0x00]) else {
-            return nil
-        }
+        let legacyResponse = timeout.map {
+            channel.request(deviceIndex: index, featureIndex: feature, functionID: 0, timeout: $0)
+        } ?? request(deviceIndex: index, featureIndex: feature, functionID: 0, parameters: [0x00, 0x00, 0x00])
+        guard let status = legacyResponse else { return nil }
+        if timeout != nil { isAwake = true }
         return HIDPPProtocol.parseSmartShiftStatus(status)
     }
 
@@ -407,36 +413,47 @@ final class LogitechSession {
         return nil
     }
 
+    /// Fast poll for the periodic SmartShift sync (hardware wheel button).
+    func pollSmartShift(deviceIndex: UInt8) -> HIDPPProtocol.SmartShiftStatus? {
+        let status = smartShiftStatus(index: deviceIndex, timeout: 1.0)
+        if status == nil { isAwake = false }
+        return status
+    }
+
+    var isPollingAwake: Bool { isAwake }
+
     func setSmartShift(
         deviceIndex: UInt8,
         mode: SmartShiftMode?,
         threshold: Int?,
         torque: Int?
-    ) -> Bool {
+    ) -> HIDPPProtocol.SmartShiftStatus? {
         guard let featureID = smartShiftFeatureID(index: deviceIndex),
               let feature = featureIndex(
                 featureID == HIDPPProtocol.Feature.smartShiftEnhanced.rawValue ? .smartShiftEnhanced : .smartShift,
                 deviceIndex: deviceIndex
               ) else {
-            return false
+            return nil
         }
         let modeByte = UInt8(mode?.rawValue ?? 0)
         let thresholdByte = UInt8(min(254, max(1, threshold ?? 0)))
         if featureID == HIDPPProtocol.Feature.smartShiftEnhanced.rawValue {
             let torqueByte = torque.map { UInt8(min(100, max(1, $0))) } ?? 0
-            return writeRequest(
+            guard let response = writeRequest(
                 deviceIndex: deviceIndex,
                 featureIndex: feature,
                 functionID: 2,
                 parameters: [modeByte, thresholdByte, torqueByte]
-            ) != nil
+            ) else { return nil }
+            return HIDPPProtocol.parseSmartShiftEnhancedStatus(response)
         }
-        return writeRequest(
+        guard let response = writeRequest(
             deviceIndex: deviceIndex,
             featureIndex: feature,
             functionID: 1,
             parameters: [modeByte, thresholdByte, 0x00]
-        ) != nil
+        ) else { return nil }
+        return HIDPPProtocol.parseSmartShiftStatus(response)
     }
 
     /// Adjustable report rate (0x8060, fn 1). Returns hertz.

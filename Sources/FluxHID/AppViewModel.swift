@@ -925,8 +925,8 @@ final class AppViewModel: ObservableObject {
                 state.count = 1
             }
             state.last = now
-            if state.count > 2 {
-                state.blockedUntil = now.addingTimeInterval(2.0)
+            if state.count > 1 {
+                state.blockedUntil = now.addingTimeInterval(10.0)
                 state.count = 0
                 vendorBurstStates[event.buttonKey] = state
                 return

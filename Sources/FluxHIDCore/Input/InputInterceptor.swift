@@ -464,8 +464,11 @@ public final class InputInterceptor: @unchecked Sendable {
                     state.countInWindow = 1
                 }
                 state.lastDown = now
-                if state.countInWindow > 2 {
-                    state.blockedUntil = now + 2.0
+                if state.countInWindow > 1 {
+                    // A repeated phantom stream must not keep navigating in
+                    // the background; lock the button for a while instead of
+                    // a short cooldown.
+                    state.blockedUntil = now + 10.0
                     state.countInWindow = 0
                     mouseBurstStates[mouseButton] = state
                     if NavDebugLog.isEnabled {
