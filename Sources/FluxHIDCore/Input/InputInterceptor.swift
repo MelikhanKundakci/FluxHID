@@ -180,16 +180,7 @@ public final class InputInterceptor: @unchecked Sendable {
     /// Startup/reconnect grace window: phantom side-button reports from a
     /// device that is re-enumerating must not navigate the frontmost app.
     private var mouseButtonGuardUntil: CFAbsoluteTime = 0
-    /// Phantom reports arrive in bursts (same button, many events within a
-    /// second). Allow normal clicking but clamp bursts.
-    private struct MouseBurstState {
-        var lastDown: CFAbsoluteTime = 0
-        var countInWindow: Int = 0
-        var blockedUntil: CFAbsoluteTime = 0
-    }
-    private var mouseBurstStates: [Int64: MouseBurstState] = [:]
-    private var burstProtection: MouseBurstProtection = .balanced
-
+    private var phantomButtons: Set<Int64> = []
     private var lock = os_unfair_lock_s()
     private var profile: DeviceProfile
     private var macrosByID: [UUID: MacroDefinition] = [:]
@@ -323,13 +314,6 @@ public final class InputInterceptor: @unchecked Sendable {
         return active
     }
 
-    /// Extends the startup/reconnect guard (e.g. when a device is re-added).
-    public func setBurstProtection(_ protection: MouseBurstProtection) {
-        os_unfair_lock_lock(&lock)
-        burstProtection = protection
-        os_unfair_lock_unlock(&lock)
-    }
-
     public func suppressMouseButtons(for seconds: TimeInterval) {
         os_unfair_lock_lock(&lock)
         mouseButtonGuardUntil = max(mouseButtonGuardUntil, CFAbsoluteTimeGetCurrent() + seconds)
@@ -432,6 +416,36 @@ public final class InputInterceptor: @unchecked Sendable {
             return Unmanaged.passUnretained(event)
         }
 
+        let mouseButton = event.getIntegerValueField(.mouseEventButtonNumber)
+        var resolvedMouseKey: String?
+        if type == .otherMouseDown, let provider = MouseButtonPressTracker.shared.physicalButtonState {
+            let state = provider(mouseButton)
+            if NavDebugLog.isEnabled {
+                switch state {
+                case .pressed(let key): NavDebugLog.log("physical down button=\(mouseButton) pressed=\(key)")
+                case .released: NavDebugLog.log("physical down button=\(mouseButton) released")
+                case .unavailable: NavDebugLog.log("physical down button=\(mouseButton) unavailable")
+                }
+            }
+            switch state {
+            case .pressed(let deviceKey):
+                resolvedMouseKey = deviceKey
+            case .released:
+                // The device reports no physically pressed button: this is a
+                // phantom report. Swallow it without running any action.
+                phantomButtons.insert(mouseButton)
+                if NavDebugLog.isEnabled {
+                    NavDebugLog.log("physical check swallowed button=\(mouseButton)")
+                }
+                return nil
+            case .unavailable:
+                break
+            }
+        } else if type == .otherMouseUp, phantomButtons.contains(mouseButton) {
+            phantomButtons.remove(mouseButton)
+            return nil
+        }
+
         // Thin adapter (Phase 4b): snapshot under lock, decide synchronously
         // in InputDecisionEngine, apply the decision to the live event,
         // dispatch side effects off-tap. Nothing here may block or hop.
@@ -440,11 +454,10 @@ public final class InputInterceptor: @unchecked Sendable {
             profile: profile,
             macrosByID: macrosByID,
             isCapturingMouseButton: isCapturingMouseButton,
-            activeMouseDeviceKey: MouseButtonPressTracker.shared.recentDeviceKey()
+            activeMouseDeviceKey: resolvedMouseKey ?? MouseButtonPressTracker.shared.recentDeviceKey()
         )
         os_unfair_lock_unlock(&lock)
 
-        let mouseButton = event.getIntegerValueField(.mouseEventButtonNumber)
         if type == .otherMouseDown || type == .otherMouseUp {
             os_unfair_lock_lock(&lock)
             let guarded = CFAbsoluteTimeGetCurrent() < mouseButtonGuardUntil
@@ -454,38 +467,6 @@ public final class InputInterceptor: @unchecked Sendable {
                     NavDebugLog.log("guard swallowed button=\(mouseButton)")
                 }
                 return nil
-            }
-            if type == .otherMouseDown {
-                os_unfair_lock_lock(&lock)
-                let protection = burstProtection
-                os_unfair_lock_unlock(&lock)
-                if protection != .off {
-                    let now = CFAbsoluteTimeGetCurrent()
-                    var state = mouseBurstStates[mouseButton] ?? MouseBurstState()
-                    if now < state.blockedUntil {
-                        mouseBurstStates[mouseButton] = state
-                        if NavDebugLog.isEnabled {
-                            NavDebugLog.log("burst suppressed button=\(mouseButton)")
-                        }
-                        return nil
-                    }
-                    if now - state.lastDown < 1.2 {
-                        state.countInWindow += 1
-                    } else {
-                        state.countInWindow = 1
-                    }
-                    state.lastDown = now
-                    if state.countInWindow > protection.maxPressesInWindow {
-                        state.blockedUntil = now + protection.lockSeconds
-                        state.countInWindow = 0
-                        mouseBurstStates[mouseButton] = state
-                        if NavDebugLog.isEnabled {
-                            NavDebugLog.log("burst blocked button=\(mouseButton) level=\(protection.rawValue)")
-                        }
-                        return nil
-                    }
-                    mouseBurstStates[mouseButton] = state
-                }
             }
         }
         if NavDebugLog.isEnabled,

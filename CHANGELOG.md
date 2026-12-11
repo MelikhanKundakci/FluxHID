@@ -24,10 +24,10 @@
   within 1.2 s block that button for 2 s (standard and vendor buttons).
 - Suppress mouse buttons around Bragi mode switches (software/hardware)
   and migrate legacy profile-wide extra buttons to the first mouse only.
-- Configurable phantom-click protection (Mouse tab): **Balanced**
-  (default) allows three fast presses within 1.2 s, **Strict** allows one,
-  **Off** disables the clamp. A burst beyond the allowance locks that
-  button for 10–15 s so repeat streams cannot navigate continuously.
+- Phantom reports are validated against the physical HID button state of
+  each mouse. A side/middle button event that no device reports as
+  pressed is swallowed; real clicks (including several fast back clicks)
+  always pass. No rate limit is applied anymore.
 
 - Ignore side/middle mouse button events for 2 s after the tap starts and
   1.5 s after a device is re-added. Phantom reports from re-enumerating

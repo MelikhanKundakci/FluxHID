@@ -324,7 +324,6 @@ final class AppViewModel: ObservableObject {
         // switches and interface opens can make devices emit phantom button
         // reports, which must be swallowed by the startup guard.
         inputInterceptor.pushSnapshot(settings.activeProfile, macros: settings.macros)
-        inputInterceptor.setBurstProtection(settings.mouseBurstProtection)
         _ = inputInterceptor.start()
         hidManager.start(pollIntervalSeconds: settings.pollIntervalSeconds)
         // Fast initial retries when Accessibility is granted shortly after
@@ -718,10 +717,6 @@ final class AppViewModel: ObservableObject {
         }
     }
 
-    func setMouseBurstProtection(_ level: MouseBurstProtection) {
-        settings.mouseBurstProtection = level
-    }
-
     func setSmartShift(mode: SmartShiftMode?, threshold: Int?, torque: Int?, for device: PeripheralState) {
         hidManager.setSmartShift(device: device, mode: mode, threshold: threshold, torque: torque)
     }
@@ -917,27 +912,6 @@ final class AppViewModel: ObservableObject {
     private func handleVendorButtonEvent(_ event: VendorButtonEvent) {
         if inputInterceptor.isMouseButtonGuardActive {
             return
-        }
-        if event.isPressed && !isCapturingMouseButton {
-            let now = Date()
-            var state = vendorBurstStates[event.buttonKey] ?? (Date.distantPast, 0, .distantPast)
-            if now < state.blockedUntil {
-                return
-            }
-            if now.timeIntervalSince(state.last) < 1.2 {
-                state.count += 1
-            } else {
-                state.count = 1
-            }
-            state.last = now
-            let protection = settings.mouseBurstProtection
-            if protection != .off, state.count > protection.maxPressesInWindow {
-                state.blockedUntil = now.addingTimeInterval(protection.lockSeconds)
-                state.count = 0
-                vendorBurstStates[event.buttonKey] = state
-                return
-            }
-            vendorBurstStates[event.buttonKey] = state
         }
         if event.isPressed {
             lastObservedVendorButton = event
@@ -1163,7 +1137,6 @@ final class AppViewModel: ObservableObject {
     /// with no mouse connected was silently dropped).
     private var pendingHardwareProfile: DeviceProfile?
     private var knownDeviceIDs: Set<String> = []
-    private var vendorBurstStates: [String: (last: Date, count: Int, blockedUntil: Date)] = [:]
     private var migratedVendorDeviceKeys: Set<String> = []
 
     /// Explicit commit-diff routing (Phase 4c-2). Replaces the old
@@ -1186,9 +1159,6 @@ final class AppViewModel: ObservableObject {
         }
         if new.pollIntervalSeconds != old.pollIntervalSeconds {
             hidManager.updatePollInterval(new.pollIntervalSeconds)
-        }
-        if new.mouseBurstProtection != old.mouseBurstProtection {
-            inputInterceptor.setBurstProtection(new.mouseBurstProtection)
         }
 
         let inputChanged =

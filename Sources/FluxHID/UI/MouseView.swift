@@ -516,24 +516,6 @@ struct MouseView: View {
 
             Divider()
 
-            HStack {
-                Text(viewModel.tr("mouse.burstProtection"))
-                Spacer()
-                Picker("", selection: Binding(
-                    get: { viewModel.settings.mouseBurstProtection },
-                    set: { viewModel.setMouseBurstProtection($0) }
-                )) {
-                    ForEach(MouseBurstProtection.allCases) { level in
-                        Text(level.displayName(in: viewModel.settings.language)).tag(level)
-                    }
-                }
-                .labelsHidden()
-                .frame(maxWidth: 260)
-            }
-            Text(viewModel.tr("mouse.burstProtectionHint"))
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 8) {
                     let hasDetected = (viewModel.lastObservedMouseButton != nil || viewModel.lastObservedVendorButton != nil)

@@ -161,6 +161,7 @@ private final class MouseInputMonitor: @unchecked Sendable {
     private let buffer = UnsafeMutablePointer<UInt8>.allocate(capacity: 128)
     private var lastRecord: CFAbsoluteTime = 0
     private var didLogFirstReport = false
+    private var buttonElements: [Int: IOHIDElement] = [:]
 
     init(device: IOHIDDevice, groupKey: String) {
         self.device = device
@@ -175,6 +176,7 @@ private final class MouseInputMonitor: @unchecked Sendable {
         guard openResult == kIOReturnSuccess else {
             return false
         }
+        loadButtonElements()
         let context = Unmanaged.passUnretained(self).toOpaque()
         IOHIDDeviceRegisterInputReportCallback(device, buffer, 128, { context, _, _, _, _, _, length in
             guard let context, length > 0 else { return }
@@ -189,6 +191,30 @@ private final class MouseInputMonitor: @unchecked Sendable {
             MouseButtonPressTracker.shared.record(deviceKey: monitor.groupKey)
         }, context)
         return true
+    }
+
+    private func loadButtonElements() {
+        guard let elements = IOHIDDeviceCopyMatchingElements(
+            device,
+            [kIOHIDElementUsagePageKey: 0x09] as CFDictionary,
+            0
+        ) as? [IOHIDElement] else { return }
+        for element in elements {
+            let type = IOHIDElementGetType(element)
+            guard type == kIOHIDElementTypeInput_Button || type == kIOHIDElementTypeInput_Misc else { continue }
+            let usage = Int(IOHIDElementGetUsage(element))
+            guard usage >= 1 else { continue }
+            buttonElements[usage] = element
+        }
+    }
+
+    /// `buttonNumber` is the CGEvent button number (0-based); HID usages are 1-based.
+    func isButtonPressed(buttonNumber: Int64) -> Bool? {
+        guard let element = buttonElements[Int(buttonNumber) + 1] else { return nil }
+        let pointer = UnsafeMutablePointer<Unmanaged<IOHIDValue>>.allocate(capacity: 1)
+        defer { pointer.deallocate() }
+        guard IOHIDDeviceGetValue(device, element, pointer) == kIOReturnSuccess else { return nil }
+        return IOHIDValueGetIntegerValue(pointer.pointee.takeUnretainedValue()) != 0
     }
 
     func stop() {
@@ -299,6 +325,19 @@ public final class FluxHIDManager: @unchecked Sendable {
         thread.start()
         _ = ready.wait(timeout: .now() + 2.0)
 
+        MouseButtonPressTracker.shared.physicalButtonState = { [weak self] buttonNumber in
+            guard let self else { return .unavailable }
+            self.channelsLock.lock()
+            let monitors = Array(self.mouseMonitors.values)
+            self.channelsLock.unlock()
+            var sawElement = false
+            for monitor in monitors {
+                guard let pressed = monitor.isButtonPressed(buttonNumber: buttonNumber) else { continue }
+                sawElement = true
+                if pressed { return .pressed(deviceKey: monitor.groupKey) }
+            }
+            return sawElement ? .released : .unavailable
+        }
         startPollingTimer(intervalSeconds: currentPollInterval)
         startMouseDPISyncTimer()
         startBragiKeepAliveTimer()

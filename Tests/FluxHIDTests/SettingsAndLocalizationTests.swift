@@ -272,19 +272,5 @@ final class SettingsAndLocalizationTests: XCTestCase {
         XCTAssertEqual(decoded.deviceSniperDPI, profile.deviceSniperDPI)
     }
 
-    func testBurstProtectionLevels() {
-        XCTAssertEqual(MouseBurstProtection.off.maxPressesInWindow, Int.max)
-        XCTAssertEqual(MouseBurstProtection.balanced.maxPressesInWindow, 3)
-        XCTAssertEqual(MouseBurstProtection.strict.maxPressesInWindow, 1)
-        XCTAssertEqual(MouseBurstProtection.balanced.lockSeconds, 15)
-    }
-
-    func testSettingsWithoutBurstProtectionDefaultToBalanced() throws {
-        let profile = DeviceProfile(name: "Default")
-        let settings = AppSettings(profiles: [profile], activeProfileID: profile.id)
-        let data = try JSONEncoder().encode(settings)
-        let decoded = try JSONDecoder().decode(AppSettings.self, from: data)
-        XCTAssertEqual(decoded.mouseBurstProtection, .balanced)
-    }
 
 }

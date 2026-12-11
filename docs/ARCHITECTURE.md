@@ -131,12 +131,18 @@ on `.v5` until needed.
   `KeyShortcut` or an open target (app path, bundle ID or URL). The engine
   emits dedicated side effects; the interceptor posts the shortcut (tagged
   as synthetic) or opens the target. Vendor buttons use the same executor.
-- **Phantom guard:** mode switches and receiver re-enumeration can produce
-  bursty button reports. The tap is started before HID interfaces open,
-  side/middle buttons are swallowed for 3 s after start and 2.5 s after a
-  new device, and around Bragi software/hardware mode writes. More than two
-  presses of the same button within 1.2 s block it for 2 s. On quit the tap
-  stays alive (guarded) until hardware-mode restore finished.
+- **Phantom validation:** mode switches and receiver re-enumeration can
+  produce button reports that no user click caused. Every standard mouse
+  interface exposes HID button elements; on an `otherMouseDown` the tap
+  reads those element values for all connected mice. If at least one
+  device exposes elements and none reports the button pressed, the event
+  is swallowed (phantom). Real clicks, including several rapid back
+  clicks, are never rate-limited. The manager resolves the pressed
+  device key this way too, which makes per-device bindings reliable.
+- **Transition guard:** the tap starts before HID interfaces open and stays
+  active (guarded) until hardware-mode restore finishes on quit. Side and
+  middle buttons are swallowed for 3 s after start and 2.5 s after a new
+  device, and around Bragi software/hardware mode writes.
 - **Profile banner:** `ProfileSwitchBanner` shows a short non-activating
   panel under the menu bar on manual, app-linked or mouse-button profile
   changes.
