@@ -290,8 +290,8 @@ public final class FluxHIDManager: @unchecked Sendable {
         workQueue.async { [weak self] in
             guard let self, let channel = self.channel(for: device.dongleKey) else { return }
             let framing = channel.detectedFraming ?? .standard
-            _ = self.setProperty(channel: channel, childId: device.childId, property: BragiProtocol.Property.dpiX, value: clampedX, framing: framing)
-            _ = self.setProperty(channel: channel, childId: device.childId, property: BragiProtocol.Property.dpiY, value: clampedY, framing: framing)
+            _ = session(for: channel).setProperty(childId: device.childId, property: BragiProtocol.Property.dpiX, value: clampedX, framing: framing)
+            _ = session(for: channel).setProperty(childId: device.childId, property: BragiProtocol.Property.dpiY, value: clampedY, framing: framing)
             self.probeAllChannels(fullMetadata: false)
         }
     }
@@ -306,9 +306,9 @@ public final class FluxHIDManager: @unchecked Sendable {
         workQueue.async { [weak self] in
             guard let self, let channel = self.channel(for: device.dongleKey) else { return }
             let framing = channel.detectedFraming ?? .standard
-            _ = self.setProperty(channel: channel, childId: device.childId, property: BragiProtocol.Property.dpiIndex, value: clampedStage, framing: framing)
-            _ = self.setProperty(channel: channel, childId: device.childId, property: BragiProtocol.Property.dpiX, value: x, framing: framing)
-            _ = self.setProperty(channel: channel, childId: device.childId, property: BragiProtocol.Property.dpiY, value: y, framing: framing)
+            _ = session(for: channel).setProperty(childId: device.childId, property: BragiProtocol.Property.dpiIndex, value: clampedStage, framing: framing)
+            _ = session(for: channel).setProperty(childId: device.childId, property: BragiProtocol.Property.dpiX, value: x, framing: framing)
+            _ = session(for: channel).setProperty(childId: device.childId, property: BragiProtocol.Property.dpiY, value: y, framing: framing)
             if stageIndex <= 2 {
                 let colorPkt = BragiProtocol.buildSetDPIColor(
                     childId: device.childId,
@@ -330,7 +330,7 @@ public final class FluxHIDManager: @unchecked Sendable {
         workQueue.async { [weak self] in
             guard let self, let channel = self.channel(for: device.dongleKey) else { return }
             let framing = channel.detectedFraming ?? .standard
-            let ok = self.setProperty(channel: channel, childId: device.childId, property: BragiProtocol.Property.pollRate, value: rate.rawValue, framing: framing)
+            let ok = session(for: channel).setProperty(childId: device.childId, property: BragiProtocol.Property.pollRate, value: rate.rawValue, framing: framing)
             if ok {
                 self.logEvent(deviceName: device.name, kind: .info, detail: self.trLog("log.pollRate", rate.shortLabel))
             } else {
@@ -349,7 +349,7 @@ public final class FluxHIDManager: @unchecked Sendable {
         workQueue.async { [weak self] in
             guard let self, let channel = self.channel(for: device.dongleKey) else { return }
             let framing = channel.detectedFraming ?? .standard
-            _ = self.setProperty(channel: channel, childId: device.childId, property: BragiProtocol.Property.sleepMode, value: clamped, framing: framing)
+            _ = session(for: channel).setProperty(childId: device.childId, property: BragiProtocol.Property.sleepMode, value: clamped, framing: framing)
             self.logEvent(deviceName: device.name, kind: .info, detail: clamped == 0 ? self.trLog("log.sleepTimerOff") : self.trLog("log.sleepTimerMin", Int(clamped)))
         }
     }
@@ -359,7 +359,7 @@ public final class FluxHIDManager: @unchecked Sendable {
         workQueue.async { [weak self] in
             guard let self, let channel = self.channel(for: device.dongleKey) else { return }
             let framing = channel.detectedFraming ?? .standard
-            _ = self.setProperty(channel: channel, childId: device.childId, property: BragiProtocol.Property.angleSnap, value: enabled ? 1 : 0, framing: framing)
+            _ = session(for: channel).setProperty(childId: device.childId, property: BragiProtocol.Property.angleSnap, value: enabled ? 1 : 0, framing: framing)
             self.probeAllChannels(fullMetadata: false)
         }
     }
@@ -371,10 +371,10 @@ public final class FluxHIDManager: @unchecked Sendable {
         workQueue.async { [weak self] in
             guard let self, let channel = self.channel(for: device.dongleKey) else { return }
             let framing = channel.detectedFraming ?? .standard
-            let ok = self.setProperty(channel: channel, childId: device.childId, property: BragiProtocol.Property.brightness, value: bragiValue, framing: framing)
+            let ok = session(for: channel).setProperty(childId: device.childId, property: BragiProtocol.Property.brightness, value: bragiValue, framing: framing)
             if !ok {
                 let coarse = UInt16(min(3, max(0, (clamped + 16) / 33)))
-                _ = self.setProperty(channel: channel, childId: device.childId, property: BragiProtocol.Property.brightnessCoarse, value: coarse, framing: framing)
+                _ = session(for: channel).setProperty(childId: device.childId, property: BragiProtocol.Property.brightnessCoarse, value: coarse, framing: framing)
             }
             self.probeAllChannels(fullMetadata: false)
         }
@@ -385,7 +385,7 @@ public final class FluxHIDManager: @unchecked Sendable {
         workQueue.async { [weak self] in
             guard let self, let channel = self.channel(for: device.dongleKey) else { return }
             let framing = channel.detectedFraming ?? .standard
-            _ = self.setProperty(channel: channel, childId: device.childId, property: BragiProtocol.Property.mode, value: mode.rawValue, framing: framing)
+            _ = session(for: channel).setProperty(childId: device.childId, property: BragiProtocol.Property.mode, value: mode.rawValue, framing: framing)
             self.logEvent(deviceName: device.name, kind: .info, detail: self.trLog(mode == .hardware ? "log.modeHardware" : "log.modeSoftware"))
             self.probeAllChannels(fullMetadata: false)
         }
@@ -415,8 +415,8 @@ public final class FluxHIDManager: @unchecked Sendable {
                 for dev in standardTargets {
                     guard let channel = self.channel(for: dev.dongleKey) else { continue }
                     let framing = channel.detectedFraming ?? .standard
-                    _ = self.setProperty(channel: channel, childId: dev.childId, property: BragiProtocol.Property.mode, value: DeviceMode.hardware.rawValue, framing: framing)
-                    _ = self.setProperty(channel: channel, childId: dev.childId, property: BragiProtocol.Property.brightness, value: UInt16(config.brightnessPercent * 10), framing: framing)
+                    _ = session(for: channel).setProperty(childId: dev.childId, property: BragiProtocol.Property.mode, value: DeviceMode.hardware.rawValue, framing: framing)
+                    _ = session(for: channel).setProperty(childId: dev.childId, property: BragiProtocol.Property.brightness, value: UInt16(config.brightnessPercent * 10), framing: framing)
                 }
                 self.probeAllChannels(fullMetadata: false)
                 return
@@ -453,181 +453,66 @@ public final class FluxHIDManager: @unchecked Sendable {
         }
     }
 
-    /// Sends K65 PLUS Wireless (`0x6D60`) lighting over handle `0x01` while keeping the keyboard in Hardware Mode.
+    /// Sends K65 PLUS Wireless (`0x6D60`) lighting. DISPATCHES onto the
+    /// serial work queue (Phase 4a): previously this ran synchronously on
+    /// the caller thread and could interleave inside a running transaction.
+    /// The trace is collected asynchronously; for CLI use see
+    /// `applyK65PlusWirelessLightingBlocking`.
     @discardableResult
     public func applyK65PlusWirelessLighting(config: RGBConfig, to device: PeripheralState) -> [String] {
-        guard let channel = channel(for: device.dongleKey) else { return [trLog("log.noChannel")] }
-        let framing = channel.detectedFraming ?? .standard
-        let pktSize = channel.commandPacketSize
-        let child = device.childId
-        var trace: [String] = []
-
-        // 1. Always keep Hardware Mode active on K65 PLUS Wireless
-        let modeOK = setProperty(channel: channel, childId: child, property: BragiProtocol.Property.mode, value: DeviceMode.hardware.rawValue, framing: framing)
-        trace.append("setHardwareMode=\(modeOK)")
-
-        // 2. Close handle 0x01 cleanly in case a previous transfer left it open
-        let closePkt = BragiProtocol.buildCloseHandle(childId: child, handle: BragiProtocol.Handle.generic, framing: framing, packetSize: pktSize)
-        _ = channel.exchange(packet: closePkt, expectedCommand: nil, offset: 0, timeout: 0.25)
-
-        // 3. Open handle 0x01 with resource 0x6D60
-        let openPkt = BragiProtocol.buildOpenHandle(
-            childId: child,
-            handle: BragiProtocol.Handle.generic,
-            resource: BragiProtocol.Resource.k65PlusLighting,
-            framing: framing,
-            packetSize: pktSize
-        )
-        let openRes = channel.exchange(packet: openPkt, expectedCommand: BragiProtocol.Command.openHandle, offset: framing.offset, timeout: 0.4)
-        if case .success((let resp, _)) = openRes {
-            trace.append(String(format: "open(0x6D60)=[cmd:0x%02X,st:0x%02X]", resp[1], resp[2]))
-        } else {
-            trace.append("open(0x6D60)=err")
+        var trace: [String] = [trLog("log.noChannel")]
+        workQueue.async { [weak self] in
+            guard let self, let channel = self.channel(for: device.dongleKey) else { return }
+            trace = self.session(for: channel).applyK65PlusWirelessLighting(config: config, to: device)
         }
-        Thread.sleep(forTimeInterval: 0.05)
+        return trace
+    }
 
-        // 4. Probe handle 0x01
-        let probePkt = BragiProtocol.buildProbeHandle(childId: child, handle: BragiProtocol.Handle.generic, framing: framing, packetSize: pktSize)
-        let probeRes = channel.exchange(packet: probePkt, expectedCommand: BragiProtocol.Command.probeHandle, offset: framing.offset, timeout: 0.4)
-        if case .success((let resp, _)) = probeRes {
-            trace.append(String(format: "probe=[cmd:0x%02X,st:0x%02X]", resp[1], resp[2]))
+    /// Synchronous variant for CLI tools (`fluxhid-probe`): blocks until the
+    /// queued lighting sequence completes and returns its trace.
+    @discardableResult
+    public func applyK65PlusWirelessLightingBlocking(config: RGBConfig, to device: PeripheralState) -> [String] {
+        let sem = DispatchSemaphore(value: 0)
+        var trace: [String] = [trLog("log.noChannel")]
+        workQueue.async { [weak self] in
+            defer { sem.signal() }
+            guard let self, let channel = self.channel(for: device.dongleKey) else { return }
+            trace = self.session(for: channel).applyK65PlusWirelessLighting(config: config, to: device)
         }
-
-        // 5. Write chunked color/effect packets with ACK per packet
-        let chunks = BragiProtocol.buildK65PlusWirelessLightingPackets(
-            childId: child,
-            config: config,
-            batteryPercent: device.batteryPercent,
-            framing: framing,
-            packetSize: pktSize
-        )
-        for (i, pkt) in chunks.enumerated() {
-            let res = channel.exchange(packet: pkt, expectedCommand: nil, offset: 0, timeout: 0.4)
-            if case .success((let resp, _)) = res {
-                trace.append(String(format: "chunk%d=[cmd:0x%02X,st:0x%02X]", i, resp[1], resp[2]))
-            } else {
-                trace.append("chunk\(i)=err")
-            }
-        }
-
-        // 6. Close handle 0x01 and apply brightness + Hardware Mode
-        _ = channel.exchange(packet: closePkt, expectedCommand: nil, offset: 0, timeout: 0.25)
-        _ = setProperty(channel: channel, childId: child, property: BragiProtocol.Property.mode, value: DeviceMode.hardware.rawValue, framing: framing)
-        let bright = config.effect == .off ? 0 : UInt16(min(1000, max(0, config.brightnessPercent * 10)))
-        let brightOK = setProperty(channel: channel, childId: child, property: BragiProtocol.Property.brightness, value: bright, framing: framing)
-        trace.append("brightness(\(bright))=\(brightOK)")
+        _ = sem.wait(timeout: .now() + 30)
         return trace
     }
 
     private func ensureSoftwareLightingOpen(for device: PeripheralState) {
         guard let channel = channel(for: device.dongleKey) else { return }
-        let framing = channel.detectedFraming ?? .standard
-        let pktSize = channel.commandPacketSize
-
-        _ = setProperty(channel: channel, childId: device.childId, property: BragiProtocol.Property.mode, value: DeviceMode.software.rawValue, framing: framing)
-
-        if channel.lightingLayout(forChild: device.childId) == nil {
-            let openPlanar = BragiProtocol.buildOpenHandle(
-                childId: device.childId,
-                handle: BragiProtocol.Handle.lighting,
-                resource: BragiProtocol.Resource.lighting,
-                framing: framing,
-                packetSize: pktSize
-            )
-            var planarOK = false
-            if case .success((let resp, _)) = channel.exchange(packet: openPlanar, expectedCommand: nil, offset: 0, timeout: 0.35) {
-                switch BragiProtocol.parsePropertyResponse(resp, expectedCommand: BragiProtocol.Command.openHandle, framing: framing) {
-                case .success:
-                    planarOK = true
-                case .failure(.deviceError(0x03)):
-                    let closePkt = BragiProtocol.buildCloseHandle(childId: device.childId, handle: BragiProtocol.Handle.lighting, framing: framing, packetSize: pktSize)
-                    _ = channel.exchange(packet: closePkt, expectedCommand: nil, offset: 0, timeout: 0.25)
-                    if case .success((let retryResp, _)) = channel.exchange(packet: openPlanar, expectedCommand: nil, offset: 0, timeout: 0.35),
-                       case .success = BragiProtocol.parsePropertyResponse(retryResp, expectedCommand: BragiProtocol.Command.openHandle, framing: framing) {
-                        planarOK = true
-                    }
-                default:
-                    break
-                }
-            }
-
-            if planarOK {
-                channel.setLightingLayout(.planarRGB, forChild: device.childId)
-            } else {
-                let openAlt = BragiProtocol.buildOpenHandle(
-                    childId: device.childId,
-                    handle: BragiProtocol.Handle.lighting,
-                    resource: BragiProtocol.Resource.altLighting,
-                    framing: framing,
-                    packetSize: pktSize
-                )
-                _ = channel.exchange(packet: openAlt, expectedCommand: nil, offset: 0, timeout: 0.35)
-                channel.setLightingLayout(.altInterleavedRGB, forChild: device.childId)
-            }
-
-            // Probe actual handle size so zone count matches real hardware
-            let probePkt = BragiProtocol.buildProbeHandle(childId: device.childId, handle: BragiProtocol.Handle.lighting, framing: framing, packetSize: pktSize)
-            if case .success((let probeResp, _)) = channel.exchange(packet: probePkt, expectedCommand: nil, offset: 0, timeout: 0.35),
-               case .success(let byteLen) = BragiProtocol.parseProbeHandleSize(probeResp, framing: framing),
-               byteLen >= 3 {
-                let inferredZones = Int(byteLen) / 3
-                if inferredZones > 0 && inferredZones <= 300 {
-                    channel.setProbedZoneCount(inferredZones, forChild: device.childId)
-                }
-            }
-        }
+        session(for: channel).ensureSoftwareLightingOpen(for: device)
     }
 
     private func renderAndSendRGBFrame(config: RGBConfig, targets: [PeripheralState]) {
         for dev in targets {
             guard let channel = channel(for: dev.dongleKey) else { continue }
-            let framing = channel.detectedFraming ?? .standard
-            let layout = channel.lightingLayout(forChild: dev.childId) ?? .planarRGB
-            let zones = channel.probedZoneCount(forChild: dev.childId) ?? dev.capabilities.ledZoneCount
-            let colors = RGBEffectEngine.generateFrame(
-                config: config,
-                zoneCount: zones,
-                phase: rgbPhase,
-                batteryPercent: dev.batteryPercent
-            )
-            let packets = BragiProtocol.buildLightingPackets(
-                childId: dev.childId,
-                handle: BragiProtocol.Handle.lighting,
-                colors: colors,
-                layout: layout,
-                framing: framing,
-                packetSize: channel.commandPacketSize
-            )
-            if packets.count == 1 {
-                _ = channel.sendFireAndForget(packet: packets[0])
-            } else {
-                for pkt in packets {
-                    _ = channel.exchange(packet: pkt, expectedCommand: nil, offset: 0, timeout: 0.15)
-                }
-            }
+            session(for: channel).renderRGBFrame(config: config, phase: rgbPhase, device: dev)
         }
     }
 
-    /// Restores all attached Bragi devices to Hardware Mode cleanly before app exit or macOS sleep.
+    /// Restores all attached Bragi devices to Hardware Mode cleanly before
+    /// app exit or macOS sleep. DISPATCHES onto the serial work queue
+    /// (Phase 4a) so it can no longer interleave inside a running RGB/DPI
+    /// sequence; cancellation of the RGB timer is queue-confined too.
     public func restoreHardwareModeAllSync() {
-        rgbTimer?.cancel()
-        rgbTimer = nil
+        workQueue.async { [weak self] in
+            guard let self else { return }
+            self.rgbTimer?.cancel()
+            self.rgbTimer = nil
 
-        channelsLock.lock()
-        let snapshot = currentDevices
-        channelsLock.unlock()
+            self.channelsLock.lock()
+            let snapshot = self.currentDevices
+            self.channelsLock.unlock()
 
-        for device in snapshot where device.kind != .dongle && device.protocolKind == .bragi {
-            guard let channel = channel(for: device.dongleKey) else { continue }
-            let framing = channel.detectedFraming ?? .standard
-            let pkt = BragiProtocol.buildSetProperty(
-                childId: device.childId,
-                property: BragiProtocol.Property.mode,
-                value: DeviceMode.hardware.rawValue,
-                framing: framing,
-                packetSize: channel.commandPacketSize
-            )
-            _ = channel.sendFireAndForget(packet: pkt)
+            for device in snapshot where device.kind != .dongle && device.protocolKind == .bragi {
+                guard let channel = self.channel(for: device.dongleKey) else { continue }
+                self.session(for: channel).restoreHardwareMode(device: device)
+            }
         }
     }
 
@@ -882,9 +767,9 @@ public final class FluxHIDManager: @unchecked Sendable {
             }
 
             let framing = channel.detectedFraming ?? .standard
-            let newX = getProperty(channel: channel, childId: dev.childId, property: BragiProtocol.Property.dpiX, framing: framing).map { Int($0.value) }
-            let newY = getProperty(channel: channel, childId: dev.childId, property: BragiProtocol.Property.dpiY, framing: framing).map { Int($0.value) }
-            let newStage = getProperty(channel: channel, childId: dev.childId, property: BragiProtocol.Property.dpiIndex, framing: framing).map { Int($0.value) }
+            let newX = session(for: channel).getProperty(childId: dev.childId, property: BragiProtocol.Property.dpiX, framing: framing).map { Int($0.value) }
+            let newY = session(for: channel).getProperty(childId: dev.childId, property: BragiProtocol.Property.dpiY, framing: framing).map { Int($0.value) }
+            let newStage = session(for: channel).getProperty(childId: dev.childId, property: BragiProtocol.Property.dpiIndex, framing: framing).map { Int($0.value) }
 
             if let x = newX, x != snapshot[i].dpiX {
                 snapshot[i].dpiX = x
@@ -1022,6 +907,13 @@ public final class FluxHIDManager: @unchecked Sendable {
         return channels[groupKey]
     }
 
+/// Bragi transaction session for a channel (Phase 4a). Sessions are
+    /// stateless wrappers — safe to create per call; all state lives in
+    /// the shared channel object.
+    private func session(for channel: any HIDChannelProtocol) -> BragiSession {
+        BragiSession(channel: channel)
+    }
+
     private func probeAllChannels(fullMetadata: Bool) {
         channelsLock.lock()
         let channelList: [any HIDChannelProtocol] = Array(channels.values)
@@ -1036,10 +928,10 @@ public final class FluxHIDManager: @unchecked Sendable {
             guard let desc = channel.primaryDescriptor, channel.hasCommandEndpoint else { continue }
             activeGroupKeys.insert(desc.groupKey)
             let known = DriverRegistry.shared.describeDevice(vendorID: desc.vendorID, productID: desc.productID, fallbackName: desc.productName)
-            let framing = ensureFraming(for: channel)
+            let framing = session(for: channel).ensureFraming()
 
-            let bitfieldRes = getProperty(channel: channel, childId: 0, property: BragiProtocol.Property.subdeviceBitfield, framing: framing)
-                ?? getProperty(channel: channel, childId: 0, property: BragiProtocol.Property.subdeviceBitfield, framing: framing)
+            let bitfieldRes = session(for: channel).getProperty(childId: 0, property: BragiProtocol.Property.subdeviceBitfield, framing: framing)
+                ?? session(for: channel).getProperty(childId: 0, property: BragiProtocol.Property.subdeviceBitfield, framing: framing)
 
             if let bitfieldRes {
                 let childIDs = BragiProtocol.parseSubdeviceBitfield(bitfieldRes.value)
@@ -1059,7 +951,7 @@ public final class FluxHIDManager: @unchecked Sendable {
                     locationID: desc.locationID,
                     serialNumber: desc.serialNumber,
                     isConnected: true,
-                    firmwareVersion: fullMetadata ? readFirmware(channel: channel, childId: 0, framing: framing) : donglePrev?.firmwareVersion,
+                    firmwareVersion: fullMetadata ? session(for: channel).readFirmware(childId: 0, framing: framing) : donglePrev?.firmwareVersion,
                     lastLatencyMs: bitfieldRes.latencyMs,
                     packetErrors: donglePrev?.packetErrors ?? 0,
                     lastSeen: Date()
@@ -1191,8 +1083,8 @@ public final class FluxHIDManager: @unchecked Sendable {
         fullMetadata: Bool,
         previous: PeripheralState?
     ) -> PeripheralState? {
-        let vidRes = getProperty(channel: channel, childId: childId, property: BragiProtocol.Property.vid, framing: framing)
-        let pidRes = getProperty(channel: channel, childId: childId, property: BragiProtocol.Property.pid, framing: framing)
+        let vidRes = session(for: channel).getProperty(childId: childId, property: BragiProtocol.Property.vid, framing: framing)
+        let pidRes = session(for: channel).getProperty(childId: childId, property: BragiProtocol.Property.pid, framing: framing)
 
         let vid = UInt16(truncatingIfNeeded: vidRes?.value ?? UInt32(dongleDesc.vendorID))
         let pid = UInt16(truncatingIfNeeded: pidRes?.value ?? UInt32(dongleDesc.productID))
@@ -1202,16 +1094,16 @@ public final class FluxHIDManager: @unchecked Sendable {
         }
 
         var known = DriverRegistry.shared.describeDevice(vendorID: vid, productID: pid, fallbackName: childId == 0 ? dongleDesc.productName : nil)
-        let batLevelRes = getProperty(channel: channel, childId: childId, property: BragiProtocol.Property.batteryLevel, framing: framing)
-        let batStatusRes = getProperty(channel: channel, childId: childId, property: BragiProtocol.Property.batteryStatus, framing: framing)
-        let pollRateRes = getProperty(channel: channel, childId: childId, property: BragiProtocol.Property.pollRate, framing: framing)
-        let brightnessRes = getProperty(channel: channel, childId: childId, property: BragiProtocol.Property.brightness, framing: framing)
-        var modeRes = getProperty(channel: channel, childId: childId, property: BragiProtocol.Property.mode, framing: framing)
+        let batLevelRes = session(for: channel).getProperty(childId: childId, property: BragiProtocol.Property.batteryLevel, framing: framing)
+        let batStatusRes = session(for: channel).getProperty(childId: childId, property: BragiProtocol.Property.batteryStatus, framing: framing)
+        let pollRateRes = session(for: channel).getProperty(childId: childId, property: BragiProtocol.Property.pollRate, framing: framing)
+        let brightnessRes = session(for: channel).getProperty(childId: childId, property: BragiProtocol.Property.brightness, framing: framing)
+        var modeRes = session(for: channel).getProperty(childId: childId, property: BragiProtocol.Property.mode, framing: framing)
 
         // K65 PLUS Wireless disables its LEDs if left in Software Mode; auto-restore Hardware Mode on connect.
         let isK65Plus = KnownHIDDevice.isK65PlusWireless(pid: pid)
         if isK65Plus && modeRes?.value == UInt32(DeviceMode.software.rawValue) {
-            _ = setProperty(channel: channel, childId: childId, property: BragiProtocol.Property.mode, value: DeviceMode.hardware.rawValue, framing: framing)
+            _ = session(for: channel).setProperty(childId: childId, property: BragiProtocol.Property.mode, value: DeviceMode.hardware.rawValue, framing: framing)
             modeRes = (UInt32(DeviceMode.hardware.rawValue), modeRes?.latencyMs ?? 0)
         }
 
@@ -1221,25 +1113,25 @@ public final class FluxHIDManager: @unchecked Sendable {
         var angleSnap = previous?.angleSnapping
 
         if known.supportsDPI || known.kind == .mouse || known.kind == .unknown {
-            if let x = getProperty(channel: channel, childId: childId, property: BragiProtocol.Property.dpiX, framing: framing) {
+            if let x = session(for: channel).getProperty(childId: childId, property: BragiProtocol.Property.dpiX, framing: framing) {
                 dpiX = Int(x.value)
                 if known.kind == .unknown {
                     known = KnownHIDDevice(vid: vid, pid: pid, name: known.name, kind: .mouse, supportsDPI: true, supportsLighting: true, ledZoneCount: 6)
                 }
             }
-            if let y = getProperty(channel: channel, childId: childId, property: BragiProtocol.Property.dpiY, framing: framing) {
+            if let y = session(for: channel).getProperty(childId: childId, property: BragiProtocol.Property.dpiY, framing: framing) {
                 dpiY = Int(y.value)
             }
-            if let idx = getProperty(channel: channel, childId: childId, property: BragiProtocol.Property.dpiIndex, framing: framing) {
+            if let idx = session(for: channel).getProperty(childId: childId, property: BragiProtocol.Property.dpiIndex, framing: framing) {
                 dpiStage = Int(idx.value)
             }
-            if let snap = getProperty(channel: channel, childId: childId, property: BragiProtocol.Property.angleSnap, framing: framing) {
+            if let snap = session(for: channel).getProperty(childId: childId, property: BragiProtocol.Property.angleSnap, framing: framing) {
                 angleSnap = snap.value != 0
             }
         }
 
-        let fw = fullMetadata ? readFirmware(channel: channel, childId: childId, framing: framing) : previous?.firmwareVersion
-        let radioFw = fullMetadata ? readRadioFirmware(channel: channel, childId: childId, framing: framing) : previous?.radioFirmwareVersion
+        let fw = fullMetadata ? session(for: channel).readFirmware(childId: childId, framing: framing) : previous?.firmwareVersion
+        let radioFw = fullMetadata ? session(for: channel).readRadioFirmware(childId: childId, framing: framing) : previous?.radioFirmwareVersion
         let latency = batLevelRes?.latencyMs ?? pidRes?.latencyMs ?? previous?.lastLatencyMs
 
         let deviceID = "\(dongleDesc.groupKey):\(childId)"
@@ -1289,89 +1181,6 @@ public final class FluxHIDManager: @unchecked Sendable {
             packetErrors: previous?.packetErrors ?? 0,
             lastSeen: Date()
         )
-    }
-
-    private func ensureFraming(for channel: any HIDChannelProtocol) -> BragiFraming {
-        if let existing = channel.detectedFraming {
-            return existing
-        }
-        let pktSize = channel.commandPacketSize
-        for candidate in [BragiFraming.standard, BragiFraming.prefixedZero] {
-            let pkt = BragiProtocol.buildGetProperty(childId: 0, property: BragiProtocol.Property.vid, framing: candidate, packetSize: pktSize)
-            if case .success((let report, _)) = channel.exchange(packet: pkt, expectedCommand: BragiProtocol.Command.get, offset: candidate.offset, timeout: 0.7),
-               case .success(let vidVal) = BragiProtocol.parsePropertyResponse(report, expectedCommand: BragiProtocol.Command.get, framing: candidate),
-               vidVal == UInt32(corsairVendorID) {
-                channel.detectedFraming = candidate
-                return candidate
-            }
-        }
-        channel.detectedFraming = .standard
-        return .standard
-    }
-
-    private func getProperty(
-        channel: any HIDChannelProtocol,
-        childId: UInt8,
-        property: UInt8,
-        framing: BragiFraming
-    ) -> (value: UInt32, latencyMs: Double)? {
-        let pkt = BragiProtocol.buildGetProperty(
-            childId: childId,
-            property: property,
-            framing: framing,
-            packetSize: channel.commandPacketSize
-        )
-        switch channel.exchange(packet: pkt, expectedCommand: BragiProtocol.Command.get, offset: framing.offset, timeout: 0.45) {
-        case .success((let report, let latency)):
-            switch BragiProtocol.parsePropertyResponse(report, expectedCommand: BragiProtocol.Command.get, framing: framing) {
-            case .success(let val):
-                return (val, latency)
-            case .failure:
-                return nil
-            }
-        case .failure:
-            return nil
-        }
-    }
-
-    @discardableResult
-    private func setProperty(
-        channel: any HIDChannelProtocol,
-        childId: UInt8,
-        property: UInt8,
-        value: UInt16,
-        framing: BragiFraming
-    ) -> Bool {
-        let pkt = BragiProtocol.buildSetProperty(
-            childId: childId,
-            property: property,
-            value: value,
-            framing: framing,
-            packetSize: channel.commandPacketSize
-        )
-        switch channel.exchange(packet: pkt, expectedCommand: nil, offset: 0, timeout: 0.4) {
-        case .success((let report, _)):
-            if case .success = BragiProtocol.parsePropertyResponse(report, expectedCommand: BragiProtocol.Command.set, framing: framing) {
-                return true
-            }
-            return false
-        case .failure:
-            return false
-        }
-    }
-
-    private func readFirmware(channel: any HIDChannelProtocol, childId: UInt8, framing: BragiFraming) -> String? {
-        guard let res = getProperty(channel: channel, childId: childId, property: BragiProtocol.Property.appVersion, framing: framing) else {
-            return nil
-        }
-        return BragiProtocol.formatFirmwareVersion(res.value)
-    }
-
-    private func readRadioFirmware(channel: any HIDChannelProtocol, childId: UInt8, framing: BragiFraming) -> String? {
-        guard let res = getProperty(channel: channel, childId: childId, property: BragiProtocol.Property.radioAppVersion, framing: framing) else {
-            return nil
-        }
-        return BragiProtocol.formatFirmwareVersion(res.value)
     }
 
     public func detectUSBHubWarnings(from devices: [PeripheralState]) -> [USBHubWarning] {

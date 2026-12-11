@@ -92,7 +92,7 @@ if CommandLine.arguments.contains("--restore-lighting") {
     } else {
         let cfg = RGBConfig(effect: .rainbowWave, primaryColorHex: "#00D4FF", brightnessPercent: 85, speed: 1.0)
         for dev in k65List {
-            let trace = manager.applyK65PlusWirelessLighting(config: cfg, to: dev)
+            let trace = manager.applyK65PlusWirelessLightingBlocking(config: cfg, to: dev)
             print("  K65 PLUS trace: \(trace.joined(separator: " | "))")
         }
         print("  Sent K65 PLUS Wireless 0x6D60 hardware rainbow + 85% brightness.")

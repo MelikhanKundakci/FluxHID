@@ -190,6 +190,8 @@ final class BragiDeviceChannel: HIDChannelProtocol {
     private let stateLock = NSLock()
     private var pendingSemaphore: DispatchSemaphore?
     private var pendingResponse: [UInt8]?
+    /// Set when the device detaches mid-exchange (Phase 4a).
+    private var pendingDetached = false
 
     init(groupKey: String) {
         self.groupKey = groupKey
@@ -227,7 +229,22 @@ final class BragiDeviceChannel: HIDChannelProtocol {
         commandEndpoint = nil
         notifyEndpoint?.close()
         notifyEndpoint = nil
+        wakePendingExchangeAsDetached()
         return true
+    }
+
+    /// Wakes a waiting `exchange()` immediately so it fails instead of
+    /// running into its timeout (Phase 4a behaviour improvement).
+    private func wakePendingExchangeAsDetached() {
+        stateLock.lock()
+        let sem = pendingSemaphore
+        if sem != nil {
+            pendingDetached = true
+            pendingResponse = nil
+            pendingSemaphore = nil
+        }
+        stateLock.unlock()
+        sem?.signal()
     }
 
     func attachEndpoint(_ endpoint: HIDInterfaceEndpoint) {
@@ -246,13 +263,18 @@ final class BragiDeviceChannel: HIDChannelProtocol {
     }
 
     func detachDevice(_ device: IOHIDDevice) -> Bool {
+        var detachedCommand = false
         if let cmd = commandEndpoint, cmd.device === device {
             cmd.close()
             commandEndpoint = nil
+            detachedCommand = true
         }
         if let notify = notifyEndpoint, notify.device === device {
             notify.close()
             notifyEndpoint = nil
+        }
+        if detachedCommand {
+            wakePendingExchangeAsDetached()
         }
         return commandEndpoint == nil && notifyEndpoint == nil
     }
@@ -271,6 +293,7 @@ final class BragiDeviceChannel: HIDChannelProtocol {
         let sem = DispatchSemaphore(value: 0)
         stateLock.lock()
         pendingResponse = nil
+        pendingDetached = false
         pendingSemaphore = sem
         stateLock.unlock()
 
@@ -278,6 +301,7 @@ final class BragiDeviceChannel: HIDChannelProtocol {
         if sendStatus != kIOReturnSuccess {
             stateLock.lock()
             pendingSemaphore = nil
+            pendingDetached = false
             stateLock.unlock()
             return .failure(.transportError(String(format: "IOHIDDeviceSetReport failed (0x%08X)", sendStatus)))
         }
@@ -288,16 +312,25 @@ final class BragiDeviceChannel: HIDChannelProtocol {
                 stateLock.lock()
                 pendingResponse = nil
                 pendingSemaphore = nil
+                pendingDetached = false
                 stateLock.unlock()
                 return .failure(.timeout)
             }
 
             let waitResult = sem.wait(timeout: .now() + remaining)
             stateLock.lock()
+            let wasDetached = pendingDetached
             let response = pendingResponse
             pendingResponse = nil
+            if wasDetached {
+                pendingSemaphore = nil
+                pendingDetached = false
+                stateLock.unlock()
+                return .failure(.transportError("Device detached during exchange"))
+            }
             if waitResult == .timedOut || response == nil {
                 pendingSemaphore = nil
+                pendingDetached = false
                 stateLock.unlock()
                 return .failure(.timeout)
             }

@@ -27,6 +27,7 @@ final class FakeHIDChannel: HIDChannelProtocol, @unchecked Sendable {
     private let stateLock = NSLock()
     private var pendingSemaphore: DispatchSemaphore?
     private var pendingResponse: [UInt8]?
+    private var pendingDetached = false
     private var layouts: [UInt8: BragiLightingLayout] = [:]
     private var zones: [UInt8: Int] = [:]
 
@@ -107,8 +108,17 @@ final class FakeHIDChannel: HIDChannelProtocol, @unchecked Sendable {
     @discardableResult
     func detachAll() -> Bool {
         hasCommandEndpoint = false
-        // Mimic today's real channel: a waiting exchange is NOT woken; it
-        // runs into its timeout. Phase 4a tightens this (see ARCHITECTURE §3).
+        // Phase 4a: mirror the real channel — wake a waiting exchange
+        // immediately with a detach error instead of its timeout.
+        stateLock.lock()
+        let sem = pendingSemaphore
+        if sem != nil {
+            pendingDetached = true
+            pendingResponse = nil
+            pendingSemaphore = nil
+        }
+        stateLock.unlock()
+        sem?.signal()
         return true
     }
 
@@ -134,6 +144,7 @@ final class FakeHIDChannel: HIDChannelProtocol, @unchecked Sendable {
         let sem = DispatchSemaphore(value: 0)
         stateLock.lock()
         pendingResponse = nil
+        pendingDetached = false
         pendingSemaphore = sem
         stateLock.unlock()
 
@@ -165,10 +176,18 @@ final class FakeHIDChannel: HIDChannelProtocol, @unchecked Sendable {
             }
             let waitResult = sem.wait(timeout: .now() + remaining)
             stateLock.lock()
+            let wasDetached = pendingDetached
             let resp = pendingResponse
             pendingResponse = nil
+            if wasDetached {
+                pendingSemaphore = nil
+                pendingDetached = false
+                stateLock.unlock()
+                return .failure(.transportError("Device detached during exchange"))
+            }
             if waitResult == .timedOut || resp == nil {
                 pendingSemaphore = nil
+                pendingDetached = false
                 stateLock.unlock()
                 return .failure(.timeout)
             }
@@ -309,20 +328,23 @@ final class FakeHIDChannelTests: XCTestCase {
         }
     }
 
-    func testDisconnectDuringExchangeDoesNotHangBeyondTimeout() {
+    func testDisconnectDuringExchangeAbortsImmediately() {
+        // Phase 4a behaviour change (ARCHITECTURE §3): detach wakes the
+        // waiting exchange immediately instead of letting it run into its
+        // timeout. The fake mirrors the real channel's wake-up.
         let fake = FakeHIDChannel()
         let pkt = BragiProtocol.buildPing()
         let start = CFAbsoluteTimeGetCurrent()
-        // No response scripted; detach while waiting (today: no wake-up).
         DispatchQueue.global().asyncAfter(deadline: .now() + 0.05) {
             _ = fake.detachAll()
         }
-        let result = fake.exchange(packet: pkt, expectedCommand: nil, offset: 0, timeout: 0.5)
+        let result = fake.exchange(packet: pkt, expectedCommand: nil, offset: 0, timeout: 5.0)
         let elapsed = CFAbsoluteTimeGetCurrent() - start
-        if case .failure = result {
-            XCTAssertLessThan(elapsed, 1.0, "Exchange must not hang past its timeout after detach")
+        if case .failure(.transportError(let message)) = result {
+            XCTAssertTrue(message.contains("detached"), "Expected detach error, got: \(message)")
+            XCTAssertLessThan(elapsed, 1.0, "Exchange must abort immediately on detach, not after its 5s timeout")
         } else {
-            XCTFail("Expected failure after disconnect, got \(result)")
+            XCTFail("Expected immediate detach failure, got \(result)")
         }
     }
 
