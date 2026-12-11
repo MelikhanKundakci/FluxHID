@@ -218,6 +218,8 @@ struct LightingView: View {
                             guard !editing else { return }
                             let value = Int(brightnessDrafts[keyboard.id] ?? Double(keyboard.brightnessPercent ?? 0))
                             viewModel.setDeviceBrightness(value, for: keyboard)
+                            // Follow the device again (Fn keys / read-back).
+                            brightnessDrafts[keyboard.id] = nil
                         }
                     )
                 }

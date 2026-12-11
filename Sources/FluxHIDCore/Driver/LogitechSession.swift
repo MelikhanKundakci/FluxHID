@@ -246,6 +246,19 @@ final class LogitechSession {
         return hz
     }
 
+    /// Live backlight event (0x1982 fn 0): `[levelCount, level, status, effect]`.
+    /// Returns the affected device index and the new percentage.
+    func backlightUpdate(from message: HIDPPProtocol.Message) -> (deviceIndex: UInt8, percent: Int)? {
+        guard message.isNotification else { return nil }
+        let key = (UInt32(message.deviceIndex) << 16) | UInt32(HIDPPProtocol.Feature.backlight.rawValue)
+        guard featureCache[key] == message.featureIndex,
+              let info = HIDPPProtocol.parseBacklightInfo(message) else {
+            return nil
+        }
+        brightnessCache[message.deviceIndex] = info.percent
+        return (message.deviceIndex, info.percent)
+    }
+
     /// Records a DPI we just wrote so the next render uses it without an
     /// immediate (radio-heavy) probe.
     func noteDPIWritten(deviceIndex: UInt8, dpi: Int) {

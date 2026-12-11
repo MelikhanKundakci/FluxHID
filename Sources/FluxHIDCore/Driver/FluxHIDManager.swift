@@ -917,6 +917,37 @@ public final class FluxHIDManager: @unchecked Sendable {
     /// state. Re-probe the session (debounced, at most every 5 s) so DPI,
     /// backlight and battery changes show up without waiting for the 20 s
     /// poll. All state stays confined to `logitechQueue`.
+    /// Backlight changes made on the keyboard (Fn keys) arrive as HID++
+    /// notifications with the new level; apply them without waiting for a
+    /// probe, so the GUI tracks the hardware immediately.
+    private func handleLogitechNotification(groupKey: String, message: HIDPPProtocol.Message) {
+        guard let session = logitechSession(for: groupKey),
+              let update = session.backlightUpdate(from: message) else { return }
+        workQueue.async { [weak self] in
+            self?.applyLogitechBrightnessToState(
+                groupKey: groupKey,
+                childId: update.deviceIndex,
+                percent: update.percent
+            )
+        }
+    }
+
+    private func applyLogitechBrightnessToState(groupKey: String, childId: UInt8, percent: Int) {
+        channelsLock.lock()
+        var snapshot = currentDevices
+        var changed = false
+        for index in snapshot.indices
+        where snapshot[index].dongleKey == groupKey && snapshot[index].childId == childId {
+            if snapshot[index].brightnessPercent != percent {
+                snapshot[index].brightnessPercent = percent
+                changed = true
+            }
+        }
+        if changed { currentDevices = snapshot }
+        channelsLock.unlock()
+        if changed { onDevicesChanged?(snapshot) }
+    }
+
     /// Optimistic UI update after a successful DPI write; the debounced
     /// session probe verifies it later without blocking rapid cycling.
     private func applyLogitechDPIToState(groupKey: String, childId: UInt8, dpi: Int) {
@@ -1077,6 +1108,9 @@ public final class FluxHIDManager: @unchecked Sendable {
                 let channel = logitechChannels[groupKey] ?? HIDPPChannel(groupKey: groupKey)
                 channel.onAnyReport = { [weak self] in
                     self?.scheduleLogitechSessionProbe(groupKey: groupKey)
+                }
+                channel.onNotification = { [weak self] message in
+                    self?.handleLogitechNotification(groupKey: groupKey, message: message)
                 }
                 channel.attachEndpoint(endpoint)
                 logitechChannels[groupKey] = channel
