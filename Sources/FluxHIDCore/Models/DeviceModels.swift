@@ -160,6 +160,7 @@ public struct KnownHIDDevice: Sendable, Equatable {
 
             // Keyboards
             KnownHIDDevice(pid: 0x2B10, name: "CORSAIR K65 PLUS WIRELESS", kind: .keyboard, ledZoneCount: 84),
+            KnownHIDDevice(pid: 0x1BEE, name: "CORSAIR K65 PLUS WIRELESS (Bluetooth)", kind: .keyboard, supportsLighting: false, ledZoneCount: 0),
             KnownHIDDevice(pid: 0x2B11, name: "CORSAIR K65 PLUS WIRELESS", kind: .keyboard, ledZoneCount: 84),
             KnownHIDDevice(pid: 0x1B3D, name: "CORSAIR K55 RGB", kind: .keyboard, ledZoneCount: 6),
             KnownHIDDevice(pid: 0x1BA4, name: "CORSAIR K55 RGB PRO", kind: .keyboard, ledZoneCount: 6),
