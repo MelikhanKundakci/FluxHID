@@ -66,6 +66,8 @@ final class AppViewModel: ObservableObject {
     private var tapRetryWorkItem: DispatchWorkItem?
     private var saveWorkItem: DispatchWorkItem?
     private var frontAppObserver: NSObjectProtocol?
+    private var activationObserver: NSObjectProtocol?
+    private var didLogMissingPermission = false
     private var preSniperDPI: Int?
     private var lowBatteryAlertedIDs: Set<String> = []
     private var lastAppliedMouseAccel: Bool?
@@ -84,6 +86,16 @@ final class AppViewModel: ObservableObject {
 
         setupCallbacks()
         startServices()
+        // Stores own the device/input mirrors; without forwarding their
+        // objectWillChange the views (DPI readout, menu-bar battery) freeze
+        // even though the data updates. This was the 2026-12 "DPI does not
+        // update" regression after the store split.
+        deviceStore.objectWillChange
+            .sink { [weak self] _ in self?.objectWillChange.send() }
+            .store(in: &updateCancellables)
+        inputStore.objectWillChange
+            .sink { [weak self] _ in self?.objectWillChange.send() }
+            .store(in: &updateCancellables)
         updateService.checkNow(reason: "launch")
         updateService.$availableUpdate
             .sink { [weak self] info in
@@ -237,10 +249,22 @@ final class AppViewModel: ObservableObject {
         )
         refreshSystemStatus()
 
-        monitorTimer = Timer.scheduledTimer(withTimeInterval: 12.0, repeats: true) { [weak self] _ in
+        monitorTimer = Timer.scheduledTimer(withTimeInterval: 5.0, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 self?.refreshAccessibilityQuick()
                 self?.refreshICUEAsync()
+            }
+        }
+
+        // Returning from System Settings (granting Accessibility) must
+        // activate the tap immediately, not after the next timer tick.
+        activationObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didBecomeActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.refreshAccessibilityQuick()
             }
         }
 
@@ -267,6 +291,10 @@ final class AppViewModel: ObservableObject {
             NSWorkspace.shared.notificationCenter.removeObserver(obs)
             frontAppObserver = nil
         }
+        if let obs = activationObserver {
+            NotificationCenter.default.removeObserver(obs)
+            activationObserver = nil
+        }
         hidManager.restoreHardwareModeAllSync()
         inputInterceptor.stop()
         hidManager.stop()
@@ -284,6 +312,19 @@ final class AppViewModel: ObservableObject {
         }
         if trusted && !isEventTapActive {
             _ = inputInterceptor.start()
+            if isEventTapActive {
+                didLogMissingPermission = false
+            }
+        }
+        if !trusted && !didLogMissingPermission {
+            didLogMissingPermission = true
+            deviceStore.appendEvent(
+                ConnectionEvent(
+                    deviceName: "Input",
+                    kind: .timeout,
+                    detail: tr("log.tapPermissionMissing")
+                )
+            )
         }
     }
 

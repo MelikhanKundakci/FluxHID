@@ -164,6 +164,9 @@ public final class FluxHIDManager: @unchecked Sendable {
     private let channelsLock = NSLock()
     private var channels: [String: any HIDChannelProtocol] = [:]
     private var passiveDescriptors: [String: HIDDeviceDescriptor] = [:]
+    /// Strong IOHIDDevice refs per groupKey for read-only system telemetry
+    /// (Bluetooth battery that macOS exposes but Bragi does not answer).
+    private var groupKeyDevices: [String: IOHIDDevice] = [:]
     private var deviceToGroupKey: [UnsafeMutableRawPointer: (key: String, isBragi: Bool)] = [:]
     private var pollTimer: DispatchSourceTimer?
     private var dpiSyncTimer: DispatchSourceTimer?
@@ -263,6 +266,7 @@ public final class FluxHIDManager: @unchecked Sendable {
         channelsLock.lock()
         channels.removeAll()
         passiveDescriptors.removeAll()
+        groupKeyDevices.removeAll()
         deviceToGroupKey.removeAll()
         channelsLock.unlock()
 
@@ -710,6 +714,15 @@ public final class FluxHIDManager: @unchecked Sendable {
     /// missing until restart and live DPI sync never reached them.
     /// Page/usage filtering now happens in `handleDeviceMatched` via the
     /// registry claim check; discovery stays as permissive as v1.0.3.
+    /// Read-only battery from macOS (Bluetooth/passive devices) for a group.
+    private func batteryPercentFromSystem(groupKey: String) -> Int? {
+        channelsLock.lock()
+        let device = groupKeyDevices[groupKey]
+        channelsLock.unlock()
+        guard let device else { return nil }
+        return SystemBatteryReader.batteryPercent(for: device)
+    }
+
     private func registryMatchingDictionaries() -> [CFDictionary] {
         registry.allSupportedVendorIDs.map { [kIOHIDVendorIDKey: Int($0)] as CFDictionary }
     }
@@ -851,6 +864,7 @@ public final class FluxHIDManager: @unchecked Sendable {
                 if passiveDescriptors[groupKey] == nil || legacyNXPUsagePages.contains(desc.primaryUsagePage) {
                     passiveDescriptors[groupKey] = desc
                 }
+                groupKeyDevices[groupKey] = device
                 deviceToGroupKey[ptr] = (groupKey, false)
                 channelsLock.unlock()
 
@@ -876,6 +890,7 @@ public final class FluxHIDManager: @unchecked Sendable {
             if passiveDescriptors[groupKey] == nil {
                 passiveDescriptors[groupKey] = desc
             }
+            groupKeyDevices[groupKey] = device
             deviceToGroupKey[ptr] = (groupKey, false)
             channelsLock.unlock()
             workQueue.async { [weak self] in
@@ -900,6 +915,7 @@ public final class FluxHIDManager: @unchecked Sendable {
         }
         channel.attachEndpoint(endpoint)
         channels[groupKey] = channel
+        groupKeyDevices[groupKey] = device
         deviceToGroupKey[ptr] = (groupKey, true)
         channelsLock.unlock()
 
@@ -931,6 +947,7 @@ public final class FluxHIDManager: @unchecked Sendable {
                 let stillHasOtherPassive = deviceToGroupKey.values.contains { $0.key == entry.key && !$0.isBragi }
                 if !stillHasOtherPassive {
                     removedName = passiveDescriptors.removeValue(forKey: entry.key)?.productName
+                    groupKeyDevices.removeValue(forKey: entry.key)
                 }
             }
         }
@@ -1084,6 +1101,10 @@ public final class FluxHIDManager: @unchecked Sendable {
                 else if desc.primaryUsage == 6 { inferredKind = .keyboard }
             }
             let proto: HIDProtocolKind = legacyNXPUsagePages.contains(desc.primaryUsagePage) ? .legacyNXP : .standardHID
+            // Passive devices don't speak the vendor protocol, but macOS
+            // often exposes their battery (Bluetooth): read it read-only so
+            // the menu bar / UI matches System Settings.
+            let systemBattery = batteryPercentFromSystem(groupKey: groupKey)
             discovered.append(
                 PeripheralState(
                     id: "\(groupKey):0",
@@ -1093,11 +1114,15 @@ public final class FluxHIDManager: @unchecked Sendable {
                     pid: desc.productID,
                     kind: inferredKind,
                     protocolKind: proto,
-                    capabilities: DeviceCapabilities(ledZoneCount: 0),
+                    capabilities: DeviceCapabilities(
+                        supportsBattery: systemBattery != nil,
+                        ledZoneCount: 0
+                    ),
                     childId: 0,
                     locationID: desc.locationID,
                     serialNumber: desc.serialNumber,
                     isConnected: true,
+                    batteryPercent: systemBattery,
                     lastSeen: Date()
                 )
             )
@@ -1184,17 +1209,26 @@ public final class FluxHIDManager: @unchecked Sendable {
         let isReadOnlyPoll = readOnlyPollingDeviceIDs.contains(deviceID) || (isK65Plus && childId > 0)
         channelsLock.unlock()
 
-        let supportsDPI = (dpiX != nil) || known.supportsDPI
+        // Honesty gate (Bluetooth): a device that is opened but never
+        // answers the Bragi protocol must not advertise DPI/RGB controls
+        // that silently do nothing. One successful property read is enough
+        // to trust the catalog capabilities.
+        let bragiResponsive =
+            vidRes != nil || pidRes != nil || batLevelRes != nil ||
+            batStatusRes != nil || pollRateRes != nil || brightnessRes != nil || modeRes != nil
+        let systemBattery = batLevelRes == nil ? batteryPercentFromSystem(groupKey: dongleDesc.groupKey) : nil
+
+        let supportsDPI = bragiResponsive && ((dpiX != nil) || known.supportsDPI)
         let capabilities = DeviceCapabilities(
-            supportsBattery: batLevelRes != nil || previous?.capabilities.supportsBattery == true,
+            supportsBattery: batLevelRes != nil || systemBattery != nil || previous?.capabilities.supportsBattery == true,
             supportsDPI: supportsDPI,
-            supportsPollingRate: pollRateRes != nil || previous?.capabilities.supportsPollingRate == true,
+            supportsPollingRate: bragiResponsive && (pollRateRes != nil || previous?.capabilities.supportsPollingRate == true),
             pollingRateReadOnly: isReadOnlyPoll,
-            supportsAngleSnapping: angleSnap != nil || previous?.capabilities.supportsAngleSnapping == true,
-            supportsBrightness: brightnessRes != nil || known.supportsLighting,
-            supportsRGB: known.supportsLighting,
+            supportsAngleSnapping: bragiResponsive && (angleSnap != nil || previous?.capabilities.supportsAngleSnapping == true),
+            supportsBrightness: bragiResponsive && (brightnessRes != nil || known.supportsLighting),
+            supportsRGB: bragiResponsive && known.supportsLighting,
             supportsSubdevices: false,
-            supportsSleepTimer: isK65Plus || known.kind == .mouse,
+            supportsSleepTimer: bragiResponsive && (isK65Plus || known.kind == .mouse),
             ledZoneCount: channel.probedZoneCount(forChild: childId) ?? known.ledZoneCount
         )
 
@@ -1211,7 +1245,7 @@ public final class FluxHIDManager: @unchecked Sendable {
             locationID: dongleDesc.locationID,
             serialNumber: dongleDesc.serialNumber,
             isConnected: true,
-            batteryPercent: batLevelRes.map { BragiProtocol.parseBatteryPercent($0.value) } ?? previous?.batteryPercent,
+            batteryPercent: batLevelRes.map { BragiProtocol.parseBatteryPercent($0.value) } ?? systemBattery ?? previous?.batteryPercent,
             batteryStatus: batStatusRes.map { BatteryStatus(bragiRaw: $0.value) } ?? previous?.batteryStatus ?? .unknown,
             pollingRate: pollRateRes.flatMap { PollingRate(rawValue: UInt16(truncatingIfNeeded: $0.value)) } ?? previous?.pollingRate,
             brightnessPercent: brightnessRes.map { min(100, max(0, Int($0.value / 10))) } ?? previous?.brightnessPercent,

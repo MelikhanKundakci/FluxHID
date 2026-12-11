@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+- **Live-UI regression fix (DPI/menu-bar battery):** device and input
+  updates landed in the new projection stores without forwarding their
+  `objectWillChange`, so views froze (DPI readout, menu-bar battery stayed
+  after powering a device off until a setting was toggled). Forwarded to
+  the view model.
+- **Accessibility/tap latency:** snapshot is seeded at startup, the tap is
+  retried at 0.5 s/2 s, every 5 s, and immediately when the app becomes
+  active again; the diagnostics event log now says when Accessibility is
+  missing (navigation/anti-chatter/remaps inactive).
+- **System battery fallback:** devices macOS shows a battery for
+  (Bluetooth HID) but that don't answer the vendor protocol now report
+  battery read-only from the I/O Registry (`SystemBatteryReader`).
+- **Capability honesty:** devices that never answer the Bragi protocol no
+  longer offer DPI/RGB controls that cannot work (Bluetooth keyboards).
+
 - **Central version source:** `scripts/build-app.sh` now derives `CFBundleShortVersionString`/`CFBundleVersion` centrally (`FLUXHID_VERSION` env → git tag → commit count); release scripts read the version from the built bundle instead of hardcoded fallbacks, and diagnostics dumps report the real bundle version instead of `1.0.0`.
 - **Localization consistency:** `MouseButtonAction` and `ConnectionEvent.Kind` labels now live in `L10n.swift` (EN+DE) with a parity test; manager/app log strings are localized keys (diagnostics export format unchanged). The locale system is now generic (`L10n.tables` registry + `AppLanguage.supportedLanguages`): adding a language is one new table + one enum case, with system auto-detection and key parity enforced for every supported language.
 - **Release pipeline & Homebrew:** Tag-driven `release.yml` publishes GitHub Releases (ZIP/DMG + SHA256) and auto-bumps the cask in `MelikhanKundakci/homebrew-tap` on stable releases (`brew install --cask melikhankundakci/tap/fluxhid`); pre-release tags (`-rc`/`-beta`/`-alpha`/`-dev`) never touch the cask.
