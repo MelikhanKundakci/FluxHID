@@ -12,6 +12,7 @@ struct DiagnosticsView: View {
                 menuBarBatteryCard
                 driversCard
                 icueConflictCard
+                updateCard
                 generalCard
                 eventsCard
             }
@@ -211,6 +212,55 @@ struct DiagnosticsView: View {
                 }
                 .padding(8)
                 .background(.quaternary.opacity(0.32), in: RoundedRectangle(cornerRadius: 8))
+            }
+        }
+    }
+
+    private var updateCard: some View {
+        FluxCard(title: viewModel.tr("update.checkNow"), symbol: "arrow.down.circle.fill") {
+            if let version = viewModel.availableUpdateVersion {
+                Text(viewModel.tr("update.available", version))
+                    .font(.callout.weight(.semibold))
+                HStack(spacing: 8) {
+                    Button(viewModel.tr("update.install")) {
+                        viewModel.updateService.installAvailableUpdate()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    .disabled(viewModel.updateService.isInstalling)
+                    Button(viewModel.tr("update.openPage")) {
+                        viewModel.updateService.openReleasePage()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+                if let errorKey = viewModel.updateService.lastError {
+                    Text(viewModel.tr(errorKey))
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                }
+            } else {
+                HStack(spacing: 8) {
+                    Text(viewModel.tr("update.upToDate"))
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button(viewModel.tr("update.checkNow")) {
+                        viewModel.updateService.checkNow(reason: "manual")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(viewModel.updateService.isChecking)
+                    if viewModel.updateService.isChecking {
+                        ProgressView()
+                            .controlSize(.small)
+                    }
+                }
+                if let errorKey = viewModel.updateService.lastError {
+                    Text(viewModel.tr(errorKey))
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                }
             }
         }
     }

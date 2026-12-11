@@ -63,6 +63,7 @@ final class AppViewModel: ObservableObject {
     private let backgroundQueue = DispatchQueue(label: "dev.fluxhid.app.bg", qos: .utility)
 
     private var monitorTimer: Timer?
+    private var tapRetryWorkItem: DispatchWorkItem?
     private var saveWorkItem: DispatchWorkItem?
     private var frontAppObserver: NSObjectProtocol?
     private var preSniperDPI: Int?
@@ -207,7 +208,29 @@ final class AppViewModel: ObservableObject {
 
     private func startServices() {
         hidManager.start(pollIntervalSeconds: settings.pollIntervalSeconds)
+        // Seed the interceptor snapshot explicitly (navigation must work
+        // from the first second, not after the first settings change).
+        inputInterceptor.pushSnapshot(settings.activeProfile, macros: settings.macros)
         _ = inputInterceptor.start()
+        // Fast initial retries when Accessibility is granted shortly after
+        // launch (macOS sometimes delivers the grant with delay); the slow
+        // 12s monitor below remains as the safety net, not the primary path.
+        tapRetryWorkItem?.cancel()
+        let retry = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            if InputInterceptor.hasAccessibilityPermission && !self.isEventTapActive {
+                _ = self.inputInterceptor.start()
+            }
+        }
+        tapRetryWorkItem = retry
+        backgroundQueue.asyncAfter(deadline: .now() + 0.5, execute: retry)
+        let retry2 = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            if InputInterceptor.hasAccessibilityPermission && !self.isEventTapActive {
+                _ = self.inputInterceptor.start()
+            }
+        }
+        backgroundQueue.asyncAfter(deadline: .now() + 2.0, execute: retry2)
         applyMouseAccelerationIfChanged(
             disableAccel: activeProfile.disableMouseAcceleration,
             sensitivity: activeProfile.mouseSensitivity

@@ -703,24 +703,15 @@ public final class FluxHIDManager: @unchecked Sendable {
         }
     }
 
-    /// IOKit matching dictionaries from registry criteria (VID + usage page
-    /// [+ usage]) — Phase 5a. Falls back to VID-only if a driver declares no
-    /// criteria, so existing drivers keep discovering identically.
+    /// IOKit matching dictionaries — VID-wide on purpose (regression fix
+    /// 2026-12-11): matching by usage page as well *hid* endpoints that
+    /// IOKit only surfaces under their concrete page/usage during
+    /// Bluetooth pairing and Dongle↔BT reconnects, so devices appeared
+    /// missing until restart and live DPI sync never reached them.
+    /// Page/usage filtering now happens in `handleDeviceMatched` via the
+    /// registry claim check; discovery stays as permissive as v1.0.3.
     private func registryMatchingDictionaries() -> [CFDictionary] {
-        let criteria = registry.allMatchingCriteria
-        guard !criteria.isEmpty else {
-            return registry.allSupportedVendorIDs.map { [kIOHIDVendorIDKey: Int($0)] as CFDictionary }
-        }
-        return criteria.map { c in
-            var dict: [String: Any] = [
-                kIOHIDVendorIDKey: Int(c.vendorID),
-                kIOHIDPrimaryUsagePageKey: Int(c.usagePage),
-            ]
-            if let usage = c.usage {
-                dict[kIOHIDPrimaryUsageKey] = Int(usage)
-            }
-            return dict as CFDictionary
-        }
+        registry.allSupportedVendorIDs.map { [kIOHIDVendorIDKey: Int($0)] as CFDictionary }
     }
 
     private func runHIDLoop(ready: DispatchSemaphore) {
