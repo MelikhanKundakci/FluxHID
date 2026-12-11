@@ -15,7 +15,13 @@ final class KeyChatterFilterTests: XCTestCase {
         } else {
             XCTFail("Expected bounce within 18ms to be blocked")
         }
+        // Phase 4b: evaluate() only enqueues; stats materialize on flush
+        // (the interceptor flushes off-tap). Pin both halves of the contract.
+        XCTAssertEqual(filter.pendingBlockCount, 1)
+        XCTAssertEqual(filter.blockedCount, 0)
+        filter.flushPendingBlocks()
         XCTAssertEqual(filter.blockedCount, 1)
+        XCTAssertEqual(filter.recentEvents.first?.keyCode, 14)
     }
 
     func testAllowsKeyDownAfterThreshold() {

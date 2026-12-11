@@ -6,6 +6,13 @@ import Foundation
 import os.lock
 
 /// Clean-room builder for macOS native navigation swipe `CGEvent` sequences.
+///
+/// NOTE (Phase 4b decision): production navigation goes through
+/// `SmartNavigationDispatcher` (tagged ⌘←/⌘→ or layout ⌘Ö/⌘Ä shortcuts);
+/// this swipe builder is retained as test-only surface (constants +
+/// `NSEvent` field checks in `DriverAndDiagnosticsTests`). Do not wire it
+/// into `performMouseButtonAction` without revisiting the v1.0.1/v1.0.2
+/// navigation fixes.
 public enum NavigationSwipeEventBuilder {
     public enum Direction: Int64, Sendable {
         /// Horizontal swipe to the left (triggers Backward navigation in macOS apps).
@@ -333,12 +340,12 @@ public final class InputInterceptor: @unchecked Sendable {
         return snapshot
     }
 
-    // MARK: - Event Callback (SPI for characterization tests, Phase 3)
+    // MARK: - Event Callback (SPI for characterization tests, Phase 3/4b)
     //
-    // The handlers below stay private in production; tests reach them via
-    // this SPI seam so behaviour can be pinned without starting a real
-    // CGEventTap (which needs Accessibility permission). No behaviour
-    // change: the tap callback calls the same methods.
+    // Tests drive the same `handleEvent` entry point the tap callback
+    // uses (snapshot → InputDecisionEngine → apply → dispatch), so the
+    // pinned behaviour covers the production path end-to-end without a
+    // real CGEventTap (which needs Accessibility permission).
 
     @_spi(Testing)
     public func handleEventForTesting(type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
@@ -347,22 +354,22 @@ public final class InputInterceptor: @unchecked Sendable {
 
     @_spi(Testing)
     public func handleKeyboardEventForTesting(type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
-        handleKeyboardEvent(type: type, event: event)
+        handleEvent(type: type, event: event)
     }
 
     @_spi(Testing)
     public func handleFlagsChangedForTesting(event: CGEvent) -> Unmanaged<CGEvent>? {
-        handleFlagsChanged(event: event)
+        handleEvent(type: .flagsChanged, event: event)
     }
 
     @_spi(Testing)
     public func handleScrollEventForTesting(event: CGEvent) -> Unmanaged<CGEvent>? {
-        handleScrollEvent(event: event)
+        handleEvent(type: .scrollWheel, event: event)
     }
 
     @_spi(Testing)
     public func handleOtherMouseEventForTesting(type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
-        handleOtherMouseEvent(type: type, event: event)
+        handleEvent(type: type, event: event)
     }
 
     private static let eventTapCallback: CGEventTapCallBack = { _, type, event, userInfo in
@@ -386,197 +393,74 @@ public final class InputInterceptor: @unchecked Sendable {
             return Unmanaged.passUnretained(event)
         }
 
-        switch type {
-        case .keyDown, .keyUp:
-            return handleKeyboardEvent(type: type, event: event)
-        case .flagsChanged:
-            return handleFlagsChanged(event: event)
-        case .scrollWheel:
-            return handleScrollEvent(event: event)
-        case .otherMouseDown, .otherMouseUp:
-            return handleOtherMouseEvent(type: type, event: event)
-        default:
-            return Unmanaged.passUnretained(event)
-        }
-    }
-
-    private func handleKeyboardEvent(type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
-        let keyCode = UInt16(truncatingIfNeeded: event.getIntegerValueField(.keyboardEventKeycode))
-        let isAutoRepeat = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
-        let timestampNs = UInt64(event.timestamp)
-        let isKeyDown = (type == .keyDown)
-
+        // Thin adapter (Phase 4b): snapshot under lock, decide synchronously
+        // in InputDecisionEngine, apply the decision to the live event,
+        // dispatch side effects off-tap. Nothing here may block or hop.
         os_unfair_lock_lock(&lock)
-        let currentProfile = profile
-        let decision = chatterFilter.evaluate(
-            keyCode: keyCode,
-            timestampNs: timestampNs,
-            isAutoRepeat: isAutoRepeat,
-            isKeyDown: isKeyDown
+        let snapshot = InputDecisionEngine.Snapshot(
+            profile: profile,
+            macrosByID: macrosByID,
+            isCapturingMouseButton: isCapturingMouseButton
         )
         os_unfair_lock_unlock(&lock)
 
-        if case .block = decision {
-            DispatchQueue.main.async { [weak self] in
-                self?.notifyStatsChanged()
+        let (effects, decision) = InputDecisionEngine.decide(type: type, event: event, snapshot: snapshot, chatter: chatterFilter)
+        dispatchSideEffects(effects)
+
+        switch decision {
+        case .passThrough:
+            return Unmanaged.passUnretained(event)
+        case .passAndMutate(let keyCode, let flags):
+            if let keyCode {
+                event.setIntegerValueField(.keyboardEventKeycode, value: Int64(keyCode))
             }
+            if let flags {
+                event.flags = flags
+            }
+            return Unmanaged.passUnretained(event)
+        case .passAndMutateScroll(let deltaY, let deltaX):
+            if let deltaY {
+                event.setIntegerValueField(.scrollWheelEventDeltaAxis1, value: deltaY)
+            }
+            if let deltaX {
+                event.setIntegerValueField(.scrollWheelEventDeltaAxis2, value: deltaX)
+            }
+            return Unmanaged.passUnretained(event)
+        case .swallow:
             return nil
         }
-
-        // Custom user key remaps
-        if let rule = currentProfile.keyRemaps.first(where: { $0.isEnabled && $0.fromKeyCode == keyCode }) {
-            event.setIntegerValueField(.keyboardEventKeycode, value: Int64(rule.toKeyCode))
-        } else if currentProfile.capsLockToEscape && keyCode == 57 {
-            event.setIntegerValueField(.keyboardEventKeycode, value: 53)
-        }
-
-        if currentProfile.swapCommandOption {
-            event.flags = swapCmdAndOptionFlags(event.flags)
-        }
-
-        return Unmanaged.passUnretained(event)
     }
 
-    private func handleFlagsChanged(event: CGEvent) -> Unmanaged<CGEvent>? {
-        let keyCode = UInt16(truncatingIfNeeded: event.getIntegerValueField(.keyboardEventKeycode))
-
-        os_unfair_lock_lock(&lock)
-        let currentProfile = profile
-        os_unfair_lock_unlock(&lock)
-
-        if let rule = currentProfile.keyRemaps.first(where: { $0.isEnabled && $0.fromKeyCode == keyCode }) {
-            if KeyChatterFilter.isModifierKeyCode(rule.toKeyCode) {
-                event.setIntegerValueField(.keyboardEventKeycode, value: Int64(rule.toKeyCode))
-            } else {
-                if isModifierPressEdge(keyCode: keyCode, flags: event.flags) {
-                    let targetKey = CGKeyCode(rule.toKeyCode)
-                    Self.actionQueue.async {
-                        Self.sendKeyShortcut(keyCode: targetKey, flags: [])
-                    }
+    /// Executes decision side effects off the tap callback. Keyboard
+    /// chatter stats flush here (previously recorded inline in evaluate).
+    private func dispatchSideEffects(_ effects: [InputDecisionEngine.SideEffect]) {
+        for effect in effects {
+            switch effect {
+            case .chatterBlocked:
+                chatterFilter.flushPendingBlocks()
+                DispatchQueue.main.async { [weak self] in
+                    self?.notifyStatsChanged()
                 }
-                return nil
-            }
-        } else if currentProfile.capsLockToEscape && keyCode == 57 {
-            Self.actionQueue.async {
-                Self.sendKeyShortcut(keyCode: 53, flags: [])
-            }
-            return nil
-        }
-
-        if currentProfile.swapCommandOption {
-            let currentCode = UInt16(truncatingIfNeeded: event.getIntegerValueField(.keyboardEventKeycode))
-            switch currentCode {
-            case 55: event.setIntegerValueField(.keyboardEventKeycode, value: 58)
-            case 58: event.setIntegerValueField(.keyboardEventKeycode, value: 55)
-            case 54: event.setIntegerValueField(.keyboardEventKeycode, value: 61)
-            case 61: event.setIntegerValueField(.keyboardEventKeycode, value: 54)
-            default: break
-            }
-            event.flags = swapCmdAndOptionFlags(event.flags)
-        }
-
-        return Unmanaged.passUnretained(event)
-    }
-
-    private func isModifierPressEdge(keyCode: UInt16, flags: CGEventFlags) -> Bool {
-        switch keyCode {
-        case 54, 55: return flags.contains(.maskCommand)
-        case 58, 61: return flags.contains(.maskAlternate)
-        case 59, 62: return flags.contains(.maskControl)
-        case 56, 60: return flags.contains(.maskShift)
-        case 63: return flags.contains(.maskSecondaryFn)
-        case 57: return true
-        default: return true
-        }
-    }
-
-    private func swapCmdAndOptionFlags(_ flags: CGEventFlags) -> CGEventFlags {
-        var updated = flags
-        let hasCmd = flags.contains(.maskCommand)
-        let hasOpt = flags.contains(.maskAlternate)
-        updated.remove(.maskCommand)
-        updated.remove(.maskAlternate)
-        if hasCmd { updated.insert(.maskAlternate) }
-        if hasOpt { updated.insert(.maskCommand) }
-        return updated
-    }
-
-    private func handleScrollEvent(event: CGEvent) -> Unmanaged<CGEvent>? {
-        let isContinuous = event.getIntegerValueField(.scrollWheelEventIsContinuous)
-        guard isContinuous == 0 else {
-            return Unmanaged.passUnretained(event)
-        }
-
-        os_unfair_lock_lock(&lock)
-        let reverse = profile.mouseReverseScroll
-        let multiplier = profile.mouseScrollMultiplier
-        os_unfair_lock_unlock(&lock)
-
-        guard reverse || abs(multiplier - 1.0) > 0.05 else {
-            return Unmanaged.passUnretained(event)
-        }
-
-        let sign: Double = reverse ? -1.0 : 1.0
-        let deltaY = event.getIntegerValueField(.scrollWheelEventDeltaAxis1)
-        let deltaX = event.getIntegerValueField(.scrollWheelEventDeltaAxis2)
-
-        if deltaY != 0 {
-            let scaledY = Int64((Double(deltaY) * sign * multiplier).rounded())
-            event.setIntegerValueField(.scrollWheelEventDeltaAxis1, value: scaledY == 0 ? (deltaY > 0 ? Int64(sign) : Int64(-sign)) : scaledY)
-        }
-        if deltaX != 0 {
-            let scaledX = Int64((Double(deltaX) * sign * multiplier).rounded())
-            event.setIntegerValueField(.scrollWheelEventDeltaAxis2, value: scaledX == 0 ? (deltaX > 0 ? Int64(sign) : Int64(-sign)) : scaledX)
-        }
-
-        return Unmanaged.passUnretained(event)
-    }
-
-    private func handleOtherMouseEvent(type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
-        let buttonNumber = event.getIntegerValueField(.mouseEventButtonNumber)
-
-        if type == .otherMouseDown {
-            DispatchQueue.main.async { [weak self] in
-                self?.onMouseButtonObserved?(buttonNumber)
-            }
-        }
-
-        os_unfair_lock_lock(&lock)
-        let capturing = isCapturingMouseButton
-        let binding = profile.binding(forMouseButton: Int(buttonNumber))
-        let macro = binding.macroID.flatMap { macrosByID[$0] }
-        os_unfair_lock_unlock(&lock)
-
-        if capturing {
-            return nil
-        }
-
-        if let macro {
-            if type == .otherMouseDown {
+            case .postShortcut(let keyCode):
+                Self.actionQueue.async {
+                    Self.sendKeyShortcut(keyCode: keyCode, flags: [])
+                }
+            case .runMacro(let macro):
                 MacroRunner.run(macro)
-            }
-            return nil
-        }
-
-        guard binding.action != .passthrough else {
-            return Unmanaged.passUnretained(event)
-        }
-
-        if binding.action == .sniperDPI {
-            let active = (type == .otherMouseDown)
-            DispatchQueue.main.async { [weak self] in
-                self?.onSniperModeChanged?(active)
-            }
-            return nil
-        }
-
-        if type == .otherMouseDown {
-            let action = binding.action
-            Self.actionQueue.async {
-                Self.performMouseButtonAction(action)
+            case .sniperMode(let active):
+                DispatchQueue.main.async { [weak self] in
+                    self?.onSniperModeChanged?(active)
+                }
+            case .observeMouseButton(let buttonNumber):
+                DispatchQueue.main.async { [weak self] in
+                    self?.onMouseButtonObserved?(buttonNumber)
+                }
+            case .performAction(let action):
+                Self.actionQueue.async {
+                    Self.performMouseButtonAction(action)
+                }
             }
         }
-        return nil
     }
 
     private func notifyStatsChanged() {

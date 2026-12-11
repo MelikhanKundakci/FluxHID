@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// Outcome of evaluating a keyboard event against the anti-chatter filter.
 public enum KeyChatterDecision: Equatable, Sendable {
@@ -7,16 +8,55 @@ public enum KeyChatterDecision: Equatable, Sendable {
 }
 
 /// Pure-Swift, deterministic mechanical key-chatter (double-typing) filter.
-public final class KeyChatterFilter {
-    public var isEnabled: Bool = true
-    public var defaultThresholdMs: Double = 40.0
-    public var perKeyThresholdMs: [UInt16: Double] = [:]
+///
+/// Thread-safe since Phase 4b: all mutable state is guarded by an
+/// `OSAllocatedUnfairLock` (previously safety relied solely on the
+/// interceptor's lock). Blocked-event *stats recording* is deferred:
+/// `evaluate` only enqueues a lightweight `PendingBlock` (see
+/// `pendingBlocks`); the adapter calls `flushPendingBlocks()` off-tap to
+/// materialize `blockedCount`/`recentEvents`/`keyStats`. Timestamp checks
+/// stay allocation-free on the hot path.
+public final class KeyChatterFilter: @unchecked Sendable {
+    /// Lightweight blocked-key record queued during `evaluate`, flushed
+    /// off-tap via `flushPendingBlocks()`.
+    public struct PendingBlock: Sendable {
+        public let keyCode: UInt16
+        public let intervalMs: Double
+    }
 
-    public private(set) var blockedCount: Int = 0
-    public private(set) var recentEvents: [ChatterEvent] = []
-    public private(set) var keyStats: [UInt16: KeyChatterStat] = [:]
+    private struct State {
+        var isEnabled: Bool = true
+        var defaultThresholdMs: Double = 40.0
+        var perKeyThresholdMs: [UInt16: Double] = [:]
+        var blockedCount: Int = 0
+        var recentEvents: [ChatterEvent] = []
+        var keyStats: [UInt16: KeyChatterStat] = [:]
+        var lastKeyDownNs: [UInt16: UInt64] = [:]
+        var pendingBlocks: [PendingBlock] = []
+    }
 
-    private var lastKeyDownNs: [UInt16: UInt64] = [:]
+    private let lock = OSAllocatedUnfairLock<State>(initialState: State())
+
+    public var isEnabled: Bool {
+        get { lock.withLock { $0.isEnabled } }
+        set { lock.withLock { $0.isEnabled = newValue } }
+    }
+    public var defaultThresholdMs: Double {
+        get { lock.withLock { $0.defaultThresholdMs } }
+        set { lock.withLock { $0.defaultThresholdMs = newValue } }
+    }
+    public var perKeyThresholdMs: [UInt16: Double] {
+        get { lock.withLock { $0.perKeyThresholdMs } }
+        set { lock.withLock { $0.perKeyThresholdMs = newValue } }
+    }
+
+    public var blockedCount: Int { lock.withLock { $0.blockedCount } }
+    public var recentEvents: [ChatterEvent] { lock.withLock { $0.recentEvents } }
+    public var keyStats: [UInt16: KeyChatterStat] { lock.withLock { $0.keyStats } }
+
+    /// Queued blocked records awaiting `flushPendingBlocks()` (hot-path depth).
+    public var pendingBlockCount: Int { lock.withLock { $0.pendingBlocks.count } }
+
     private let maxRecentEvents: Int
 
     public init(
@@ -25,9 +65,11 @@ public final class KeyChatterFilter {
         perKeyThresholdMs: [UInt16: Double] = [:],
         maxRecentEvents: Int = 100
     ) {
-        self.isEnabled = isEnabled
-        self.defaultThresholdMs = defaultThresholdMs
-        self.perKeyThresholdMs = perKeyThresholdMs
+        self.lock.withLock { state in
+            state.isEnabled = isEnabled
+            state.defaultThresholdMs = defaultThresholdMs
+            state.perKeyThresholdMs = perKeyThresholdMs
+        }
         self.maxRecentEvents = max(10, maxRecentEvents)
     }
 
@@ -37,45 +79,65 @@ public final class KeyChatterFilter {
         isAutoRepeat: Bool,
         isKeyDown: Bool
     ) -> KeyChatterDecision {
-        guard isEnabled, isKeyDown, !isAutoRepeat else {
+        lock.withLock { state in
+            guard state.isEnabled, isKeyDown, !isAutoRepeat else {
+                return .allow
+            }
+
+            let thresholdMs = max(0.0, state.perKeyThresholdMs[keyCode] ?? state.defaultThresholdMs)
+            let thresholdNs = UInt64(thresholdMs * 1_000_000.0)
+
+            guard thresholdNs > 0 else {
+                state.lastKeyDownNs[keyCode] = timestampNs
+                return .allow
+            }
+
+            if let previousNs = state.lastKeyDownNs[keyCode], timestampNs >= previousNs {
+                let deltaNs = timestampNs - previousNs
+                if deltaNs < thresholdNs {
+                    let intervalMs = Double(deltaNs) / 1_000_000.0
+                    // Hot path: enqueue only; stats materialize off-tap.
+                    state.pendingBlocks.append(PendingBlock(keyCode: keyCode, intervalMs: intervalMs))
+                    if state.pendingBlocks.count > 512 {
+                        state.pendingBlocks.removeFirst(state.pendingBlocks.count - 512)
+                    }
+                    return .block(intervalMs: intervalMs)
+                }
+            }
+
+            state.lastKeyDownNs[keyCode] = timestampNs
             return .allow
         }
+    }
 
-        let thresholdMs = max(0.0, perKeyThresholdMs[keyCode] ?? defaultThresholdMs)
-        let thresholdNs = UInt64(thresholdMs * 1_000_000.0)
-
-        defer {
-            if thresholdNs == 0 {
-                lastKeyDownNs[keyCode] = timestampNs
+    /// Materializes queued blocked records into counters/events/stats.
+    /// Call off-tap (adapter flush on the main queue after a block).
+    public func flushPendingBlocks() {
+        let pending = lock.withLock { state -> [PendingBlock] in
+            let queued = state.pendingBlocks
+            state.pendingBlocks = []
+            return queued
+        }
+        guard !pending.isEmpty else { return }
+        lock.withLock { state in
+            for block in pending {
+                recordBlockedLocked(state: &state, keyCode: block.keyCode, intervalMs: block.intervalMs)
             }
         }
-
-        guard thresholdNs > 0 else {
-            return .allow
-        }
-
-        if let previousNs = lastKeyDownNs[keyCode], timestampNs >= previousNs {
-            let deltaNs = timestampNs - previousNs
-            if deltaNs < thresholdNs {
-                let intervalMs = Double(deltaNs) / 1_000_000.0
-                recordBlocked(keyCode: keyCode, intervalMs: intervalMs)
-                return .block(intervalMs: intervalMs)
-            }
-        }
-
-        lastKeyDownNs[keyCode] = timestampNs
-        return .allow
     }
 
     public func resetStats() {
-        blockedCount = 0
-        recentEvents.removeAll()
-        keyStats.removeAll()
-        lastKeyDownNs.removeAll()
+        lock.withLock { state in
+            state.blockedCount = 0
+            state.recentEvents.removeAll()
+            state.keyStats.removeAll()
+            state.lastKeyDownNs.removeAll()
+            state.pendingBlocks.removeAll()
+        }
     }
 
-    private func recordBlocked(keyCode: UInt16, intervalMs: Double) {
-        blockedCount += 1
+    private func recordBlockedLocked(state: inout State, keyCode: UInt16, intervalMs: Double) {
+        state.blockedCount += 1
         let name = Self.keyName(for: keyCode)
         let event = ChatterEvent(
             keyCode: keyCode,
@@ -83,18 +145,18 @@ public final class KeyChatterFilter {
             intervalMs: intervalMs,
             blocked: true
         )
-        recentEvents.insert(event, at: 0)
-        if recentEvents.count > maxRecentEvents {
-            recentEvents.removeLast(recentEvents.count - maxRecentEvents)
+        state.recentEvents.insert(event, at: 0)
+        if state.recentEvents.count > maxRecentEvents {
+            state.recentEvents.removeLast(state.recentEvents.count - maxRecentEvents)
         }
 
-        if var existing = keyStats[keyCode] {
+        if var existing = state.keyStats[keyCode] {
             existing.blockedCount += 1
             existing.shortestIntervalMs = min(existing.shortestIntervalMs, intervalMs)
             existing.lastSeen = Date()
-            keyStats[keyCode] = existing
+            state.keyStats[keyCode] = existing
         } else {
-            keyStats[keyCode] = KeyChatterStat(
+            state.keyStats[keyCode] = KeyChatterStat(
                 keyCode: keyCode,
                 keyName: name,
                 blockedCount: 1,
