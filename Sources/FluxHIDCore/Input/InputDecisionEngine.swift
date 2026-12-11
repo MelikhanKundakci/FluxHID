@@ -22,6 +22,20 @@ enum InputDecisionEngine {
         var profile: DeviceProfile
         var macrosByID: [UUID: MacroDefinition]
         var isCapturingMouseButton: Bool
+        /// Device key of the mouse that just reported input (nil = unknown).
+        var activeMouseDeviceKey: String?
+
+        init(
+            profile: DeviceProfile,
+            macrosByID: [UUID: MacroDefinition],
+            isCapturingMouseButton: Bool,
+            activeMouseDeviceKey: String? = nil
+        ) {
+            self.profile = profile
+            self.macrosByID = macrosByID
+            self.isCapturingMouseButton = isCapturingMouseButton
+            self.activeMouseDeviceKey = activeMouseDeviceKey
+        }
     }
 
     /// What the adapter should do with the event + which side effect to run.
@@ -216,7 +230,7 @@ enum InputDecisionEngine {
             return (effects, .swallow(.observeMouseButton(buttonNumber)))
         }
 
-        let binding = snapshot.profile.binding(forMouseButton: Int(buttonNumber))
+        let binding = snapshot.profile.binding(forMouseButton: Int(buttonNumber), deviceKey: snapshot.activeMouseDeviceKey)
         if let macroID = binding.macroID, let macro = snapshot.macrosByID[macroID] {
             if isDown {
                 effects.append(.runMacro(macro))

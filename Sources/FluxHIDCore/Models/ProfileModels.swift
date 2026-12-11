@@ -239,6 +239,8 @@ public struct DeviceProfile: Codable, Equatable, Identifiable, Sendable {
     public var extraButton5: MouseButtonBinding
     public var extraMouseButtons: [Int: MouseButtonBinding]
     public var vendorButtonBindings: [String: MouseButtonBinding]
+    /// Per-device button overrides keyed by `PeripheralState.dongleKey`.
+    public var deviceMouseBindings: [String: [Int: MouseButtonBinding]]
 
     // Keyboard
     public var antiChatterEnabled: Bool
@@ -270,6 +272,7 @@ public struct DeviceProfile: Codable, Equatable, Identifiable, Sendable {
         case extraButton5
         case extraMouseButtons
         case vendorButtonBindings
+        case deviceMouseBindings
         case antiChatterEnabled
         case debounceThresholdMs
         case perKeyDebounceMs
@@ -298,6 +301,7 @@ public struct DeviceProfile: Codable, Equatable, Identifiable, Sendable {
         extraButton5: MouseButtonBinding = MouseButtonBinding(action: .passthrough),
         extraMouseButtons: [Int: MouseButtonBinding] = [:],
         vendorButtonBindings: [String: MouseButtonBinding] = [:],
+        deviceMouseBindings: [String: [Int: MouseButtonBinding]] = [:],
         antiChatterEnabled: Bool = true,
         debounceThresholdMs: Double = 40.0,
         perKeyDebounceMs: [UInt16: Double] = [:],
@@ -324,6 +328,7 @@ public struct DeviceProfile: Codable, Equatable, Identifiable, Sendable {
         self.extraButton5 = extraButton5
         self.extraMouseButtons = extraMouseButtons
         self.vendorButtonBindings = vendorButtonBindings
+        self.deviceMouseBindings = deviceMouseBindings
         self.antiChatterEnabled = antiChatterEnabled
         self.debounceThresholdMs = debounceThresholdMs
         self.perKeyDebounceMs = perKeyDebounceMs
@@ -358,6 +363,7 @@ public struct DeviceProfile: Codable, Equatable, Identifiable, Sendable {
         }
         self.extraMouseButtons = decodedExtra
         self.vendorButtonBindings = try container.decodeIfPresent([String: MouseButtonBinding].self, forKey: .vendorButtonBindings) ?? [:]
+        self.deviceMouseBindings = try container.decodeIfPresent([String: [Int: MouseButtonBinding]].self, forKey: .deviceMouseBindings) ?? [:]
         self.antiChatterEnabled = try container.decodeIfPresent(Bool.self, forKey: .antiChatterEnabled) ?? true
         self.debounceThresholdMs = try container.decodeIfPresent(Double.self, forKey: .debounceThresholdMs) ?? 40.0
         self.perKeyDebounceMs = try container.decodeIfPresent([UInt16: Double].self, forKey: .perKeyDebounceMs) ?? [:]
@@ -388,6 +394,42 @@ public struct DeviceProfile: Codable, Equatable, Identifiable, Sendable {
         default:
             return extraMouseButtons[buttonNumber] ?? MouseButtonBinding(action: .passthrough)
         }
+    }
+
+    /// Binding for a specific device, falling back to the shared profile.
+    public func binding(forMouseButton buttonNumber: Int, deviceKey: String?) -> MouseButtonBinding {
+        if let key = deviceKey, let override = deviceMouseBindings[key]?[buttonNumber] {
+            return override
+        }
+        return binding(forMouseButton: buttonNumber)
+    }
+
+    public mutating func setBinding(_ binding: MouseButtonBinding, forMouseButton buttonNumber: Int, deviceKey: String) {
+        guard buttonNumber >= 2 && buttonNumber <= 31 else { return }
+        var overrides = deviceMouseBindings[deviceKey] ?? [:]
+        overrides[buttonNumber] = binding
+        deviceMouseBindings[deviceKey] = overrides
+    }
+
+    public func configuredExtraButtonNumbers(forKey key: String?) -> [Int] {
+        var numbers = Set(configuredExtraButtonNumbers)
+        if let key, let overrides = deviceMouseBindings[key] {
+            numbers.formUnion(overrides.keys.filter { $0 >= 5 })
+        }
+        return numbers.sorted()
+    }
+
+    public mutating func removeExtraMouseButton(_ buttonNumber: Int, deviceKey: String?) {
+        if let key = deviceKey, var overrides = deviceMouseBindings[key] {
+            overrides.removeValue(forKey: buttonNumber)
+            if overrides.isEmpty {
+                deviceMouseBindings.removeValue(forKey: key)
+            } else {
+                deviceMouseBindings[key] = overrides
+            }
+            return
+        }
+        removeExtraMouseButton(buttonNumber)
     }
 
     public mutating func setBinding(_ binding: MouseButtonBinding, forMouseButton buttonNumber: Int) {

@@ -4,7 +4,11 @@
 
 ### Multi-device UX
 - Menu-bar DPI quick select has a device picker when several DPI-capable
-  mice are connected.
+  mice are connected (selection keyed by stable device identity).
+- Button bindings can be overridden per mouse. Standard mouse button
+  events are attributed through the device's HID input stream, so the
+  override applies to the mouse that actually sent the click; the shared
+  profile binding remains the fallback.
 - DPI stages are stored per device (keyed by serial/child index) with the
   profile stages as fallback; stage highlighting follows the live DPI.
 - Lighting hides the RGB controls when no RGB-capable device is active and

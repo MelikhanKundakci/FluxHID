@@ -403,10 +403,16 @@ public final class InputInterceptor: @unchecked Sendable {
         let snapshot = InputDecisionEngine.Snapshot(
             profile: profile,
             macrosByID: macrosByID,
-            isCapturingMouseButton: isCapturingMouseButton
+            isCapturingMouseButton: isCapturingMouseButton,
+            activeMouseDeviceKey: MouseButtonPressTracker.shared.recentDeviceKey()
         )
         os_unfair_lock_unlock(&lock)
 
+        if NavDebugLog.isEnabled,
+           type == .otherMouseDown || type == .otherMouseUp || type == .leftMouseDown || type == .rightMouseDown {
+            let button = event.getIntegerValueField(.mouseEventButtonNumber)
+            NavDebugLog.log("tap event type=\(type.rawValue) button=\(button)")
+        }
         let (effects, decision) = InputDecisionEngine.decide(type: type, event: event, snapshot: snapshot, chatter: chatterFilter)
         dispatchSideEffects(effects)
 
@@ -487,6 +493,9 @@ public final class InputInterceptor: @unchecked Sendable {
     // MARK: - Synthetic Actions
 
     private static func performMouseButtonAction(_ action: MouseButtonAction) {
+        if NavDebugLog.isEnabled {
+            NavDebugLog.log("perform action \(action.rawValue)")
+        }
         switch action {
         case .passthrough, .sniperDPI, .dpiUp, .dpiDown, .dpiCycle:
             break

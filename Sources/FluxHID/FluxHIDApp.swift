@@ -29,6 +29,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var cancellables = Set<AnyCancellable>()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        if NavDebugLog.isEnabled {
+            NavDebugLog.log("app launched")
+        }
         if viewModel == nil {
             viewModel = AppViewModel()
         }

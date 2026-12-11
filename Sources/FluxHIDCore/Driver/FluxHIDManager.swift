@@ -150,6 +150,53 @@ private final class LanguageBox: @unchecked Sendable {
     }
 }
 
+/// Watches a standard mouse interface so the CGEventTap can attribute a
+/// button event to the physical device that produced it.
+private final class MouseInputMonitor: @unchecked Sendable {
+    let groupKey: String
+    private let device: IOHIDDevice
+    private let buffer = UnsafeMutablePointer<UInt8>.allocate(capacity: 128)
+    private var lastRecord: CFAbsoluteTime = 0
+    private var didLogFirstReport = false
+
+    init(device: IOHIDDevice, groupKey: String) {
+        self.device = device
+        self.groupKey = groupKey
+    }
+
+    func start() -> Bool {
+        let openResult = IOHIDDeviceOpen(device, IOOptionBits(kIOHIDOptionsTypeNone))
+        if NavDebugLog.isEnabled {
+            NavDebugLog.log("mouse monitor open \(groupKey) -> \(openResult)")
+        }
+        guard openResult == kIOReturnSuccess else {
+            return false
+        }
+        let context = Unmanaged.passUnretained(self).toOpaque()
+        IOHIDDeviceRegisterInputReportCallback(device, buffer, 128, { context, _, _, _, _, _, length in
+            guard let context, length > 0 else { return }
+            let monitor = Unmanaged<MouseInputMonitor>.fromOpaque(context).takeUnretainedValue()
+            let now = CFAbsoluteTimeGetCurrent()
+            if NavDebugLog.isEnabled && !monitor.didLogFirstReport {
+                monitor.didLogFirstReport = true
+                NavDebugLog.log("mouse report \(monitor.groupKey)")
+            }
+            guard now - monitor.lastRecord >= 0.05 else { return }
+            monitor.lastRecord = now
+            MouseButtonPressTracker.shared.record(deviceKey: monitor.groupKey)
+        }, context)
+        return true
+    }
+
+    func stop() {
+        IOHIDDeviceClose(device, IOOptionBits(kIOHIDOptionsTypeNone))
+    }
+
+    deinit {
+        buffer.deallocate()
+    }
+}
+
 /// Native IOKit HID manager for discovering and controlling Bragi, Legacy NXP, and Standard HID peripherals.
 public final class FluxHIDManager: @unchecked Sendable {
     public var onDevicesChanged: (([PeripheralState]) -> Void)?
@@ -173,6 +220,7 @@ public final class FluxHIDManager: @unchecked Sendable {
     /// is not stable across `IOHIDManagerCopyDevices` calls, which made the
     /// periodic re-enumeration re-open receivers (USB churn).
     private var knownInterfaces: Set<String> = []
+    private var mouseMonitors: [String: MouseInputMonitor] = [:]
     private var deviceToGroupKey: [UnsafeMutableRawPointer: (key: String, isBragi: Bool)] = [:]
     private var pollTimer: DispatchSourceTimer?
     private var dpiSyncTimer: DispatchSourceTimer?
@@ -281,6 +329,9 @@ public final class FluxHIDManager: @unchecked Sendable {
         channelsLock.lock()
         channels.removeAll()
         knownInterfaces.removeAll()
+        let monitors = mouseMonitors.values
+        mouseMonitors.removeAll()
+        monitors.forEach { $0.stop() }
         logitechChannels.values.forEach { $0.detachAll() }
         logitechChannels.removeAll()
         logitechSessions.removeAll()
@@ -346,7 +397,7 @@ public final class FluxHIDManager: @unchecked Sendable {
                 let applied = session.setDPI(deviceIndex: device.childId, dpi: targetDPI)
                 if applied {
                     session.noteDPIWritten(deviceIndex: device.childId, dpi: targetDPI)
-                    self.applyLogitechDPIToState(groupKey: device.dongleKey, childId: device.childId, dpi: targetDPI)
+                    self.applyDPIToState(groupKey: device.dongleKey, childId: device.childId, dpi: targetDPI)
                     self.logEvent(deviceName: device.name, kind: .info, detail: "HID++ DPI \(targetDPI)")
                     self.scheduleLogitechSessionProbe(groupKey: device.dongleKey)
                 }
@@ -360,8 +411,14 @@ public final class FluxHIDManager: @unchecked Sendable {
         workQueue.async { [weak self] in
             guard let self, let channel = self.channel(for: device.dongleKey) else { return }
             let framing = channel.detectedFraming ?? .standard
-            _ = session(for: channel).setProperty(childId: device.childId, property: BragiProtocol.Property.dpiX, value: clampedX, framing: framing)
-            _ = session(for: channel).setProperty(childId: device.childId, property: BragiProtocol.Property.dpiY, value: clampedY, framing: framing)
+            let x = session(for: channel).setProperty(childId: device.childId, property: BragiProtocol.Property.dpiX, value: clampedX, framing: framing)
+            let y = session(for: channel).setProperty(childId: device.childId, property: BragiProtocol.Property.dpiY, value: clampedY, framing: framing)
+            if x != nil || y != nil {
+                self.applyDPIToState(groupKey: device.dongleKey, childId: device.childId, dpi: Int(clampedX))
+                self.logEvent(deviceName: device.name, kind: .info, detail: "DPI \(clampedX)")
+            } else {
+                self.logEvent(deviceName: device.name, kind: .timeout, detail: "DPI write failed")
+            }
             self.probeAllChannels(fullMetadata: false)
         }
     }
@@ -373,7 +430,7 @@ public final class FluxHIDManager: @unchecked Sendable {
                 guard let self, let session = self.logitechSession(for: device.dongleKey) else { return }
                 if session.setDPI(deviceIndex: device.childId, dpi: stage.dpiX) {
                     session.noteDPIWritten(deviceIndex: device.childId, dpi: stage.dpiX)
-                    self.applyLogitechDPIToState(groupKey: device.dongleKey, childId: device.childId, dpi: stage.dpiX)
+                    self.applyDPIToState(groupKey: device.dongleKey, childId: device.childId, dpi: stage.dpiX)
                     self.scheduleLogitechSessionProbe(groupKey: device.dongleKey)
                 }
             }
@@ -956,9 +1013,9 @@ public final class FluxHIDManager: @unchecked Sendable {
         if changed { onDevicesChanged?(snapshot) }
     }
 
-    /// Optimistic UI update after a successful DPI write; the debounced
+    /// Optimistic UI update after a DPI write; the debounced
     /// session probe verifies it later without blocking rapid cycling.
-    private func applyLogitechDPIToState(groupKey: String, childId: UInt8, dpi: Int) {
+    private func applyDPIToState(groupKey: String, childId: UInt8, dpi: Int) {
         channelsLock.lock()
         var snapshot = currentDevices
         var changed = false
@@ -1098,6 +1155,20 @@ public final class FluxHIDManager: @unchecked Sendable {
                     desc.vendorID, desc.productID, desc.primaryUsagePage, desc.primaryUsage, desc.maxOutputReportSize
                 )
             )
+        }
+
+        if desc.primaryUsagePage == 0x01, desc.primaryUsage == 2 {
+            channelsLock.lock()
+            let hasMonitor = mouseMonitors[interfaceKey] != nil
+            channelsLock.unlock()
+            if !hasMonitor {
+                let monitor = MouseInputMonitor(device: device, groupKey: groupKey)
+                if monitor.start() {
+                    channelsLock.lock()
+                    mouseMonitors[interfaceKey] = monitor
+                    channelsLock.unlock()
+                }
+            }
         }
 
         let claimingDriver = registry.driver(forVendorID: desc.vendorID, productID: desc.productID, usagePage: desc.primaryUsagePage)
@@ -1253,7 +1324,9 @@ public final class FluxHIDManager: @unchecked Sendable {
             }
         }
         knownInterfaces.remove(removedInterfaceKey)
+        let removedMonitor = mouseMonitors.removeValue(forKey: removedInterfaceKey)
         channelsLock.unlock()
+        removedMonitor?.stop()
 
         if let removedName {
             logEvent(deviceName: removedName, kind: .disconnected, detail: trLog("log.disconnected"))

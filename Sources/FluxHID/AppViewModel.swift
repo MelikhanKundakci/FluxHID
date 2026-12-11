@@ -150,9 +150,10 @@ final class AppViewModel: ObservableObject {
         deviceStore.mice.filter { $0.capabilities.supportsDPI }
     }
 
-    /// Mouse targeted by the menu-bar quick select.
+    /// Mouse targeted by the menu-bar quick select. The stored key is the
+    /// stable `profileKey`, so re-enumeration does not reset the selection.
     var selectedDPIMouse: PeripheralState? {
-        if let id = selectedDPIMouseID, let found = dpiMice.first(where: { $0.id == id }) {
+        if let key = selectedDPIMouseID, let found = dpiMice.first(where: { $0.profileKey == key }) {
             return found
         }
         return dpiMice.first
@@ -758,8 +759,17 @@ final class AppViewModel: ObservableObject {
         mutateActiveProfile { $0.setBinding(binding, forMouseButton: buttonNumber) }
     }
 
+    /// Per-device override; the shared binding stays as fallback.
+    func setMouseButtonBinding(_ binding: MouseButtonBinding, for buttonNumber: Int, deviceKey: String) {
+        mutateActiveProfile { $0.setBinding(binding, forMouseButton: buttonNumber, deviceKey: deviceKey) }
+    }
+
     func removeExtraMouseButton(_ buttonNumber: Int) {
         mutateActiveProfile { $0.removeExtraMouseButton(buttonNumber) }
+    }
+
+    func removeExtraMouseButton(_ buttonNumber: Int, deviceKey: String?) {
+        mutateActiveProfile { $0.removeExtraMouseButton(buttonNumber, deviceKey: deviceKey) }
     }
 
     func setVendorButtonBinding(_ binding: MouseButtonBinding, for key: String) {
@@ -864,6 +874,7 @@ final class AppViewModel: ObservableObject {
             extraButton5: profile.extraButton5,
             extraMouseButtons: profile.extraMouseButtons,
             vendorButtonBindings: profile.vendorButtonBindings,
+            deviceMouseBindings: profile.deviceMouseBindings,
             antiChatterEnabled: profile.antiChatterEnabled,
             debounceThresholdMs: profile.debounceThresholdMs,
             perKeyDebounceMs: profile.perKeyDebounceMs,
@@ -933,6 +944,7 @@ final class AppViewModel: ObservableObject {
                 extraButton5: imported.extraButton5,
                 extraMouseButtons: imported.extraMouseButtons,
                 vendorButtonBindings: imported.vendorButtonBindings,
+                deviceMouseBindings: imported.deviceMouseBindings,
                 antiChatterEnabled: imported.antiChatterEnabled,
                 debounceThresholdMs: imported.debounceThresholdMs,
                 perKeyDebounceMs: imported.perKeyDebounceMs,

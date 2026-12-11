@@ -166,4 +166,35 @@ final class SettingsAndLocalizationTests: XCTestCase {
         XCTAssertEqual(profile.dpiStages(forKey: "device-a")[0].dpiY, 200)
     }
 
+    func testPerDeviceButtonBindingsFallbackAndOverride() {
+        var profile = DeviceProfile(name: "Multi")
+        let sharedBack = profile.binding(forMouseButton: 3, deviceKey: nil)
+        XCTAssertEqual(profile.binding(forMouseButton: 3, deviceKey: "device-a"), sharedBack)
+
+        profile.setBinding(MouseButtonBinding(action: .missionControl), forMouseButton: 3, deviceKey: "device-a")
+        XCTAssertEqual(profile.binding(forMouseButton: 3, deviceKey: "device-a").action, .missionControl)
+        XCTAssertEqual(profile.binding(forMouseButton: 3, deviceKey: "device-b").action, sharedBack.action)
+    }
+
+    func testPerDeviceButtonBindingsSurviveCodableRoundTrip() throws {
+        var profile = DeviceProfile(name: "Multi")
+        profile.setBinding(MouseButtonBinding(action: .appExpose), forMouseButton: 4, deviceKey: "device-a")
+
+        let data = try JSONEncoder().encode(profile)
+        let decoded = try JSONDecoder().decode(DeviceProfile.self, from: data)
+        XCTAssertEqual(decoded.deviceMouseBindings, profile.deviceMouseBindings)
+        XCTAssertEqual(decoded.binding(forMouseButton: 4, deviceKey: "device-a").action, .appExpose)
+    }
+
+    func testPerDeviceExtraButtonConfiguration() {
+        var profile = DeviceProfile(name: "Multi")
+        profile.setBinding(MouseButtonBinding(action: .copy), forMouseButton: 7, deviceKey: "device-a")
+
+        XCTAssertTrue(profile.configuredExtraButtonNumbers(forKey: "device-a").contains(7))
+        XCTAssertFalse(profile.configuredExtraButtonNumbers(forKey: "device-b").contains(7))
+
+        profile.removeExtraMouseButton(7, deviceKey: "device-a")
+        XCTAssertFalse(profile.configuredExtraButtonNumbers(forKey: "device-a").contains(7))
+    }
+
 }

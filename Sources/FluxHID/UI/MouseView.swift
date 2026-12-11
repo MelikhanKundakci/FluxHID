@@ -289,6 +289,20 @@ struct MouseView: View {
         }
     }
 
+    private var bindingDeviceKey: String? { selectedMouse?.dongleKey }
+
+    private func binding(for buttonNumber: Int) -> MouseButtonBinding {
+        viewModel.activeProfile.binding(forMouseButton: buttonNumber, deviceKey: bindingDeviceKey)
+    }
+
+    private func setBinding(_ binding: MouseButtonBinding, for buttonNumber: Int) {
+        if let key = bindingDeviceKey {
+            viewModel.setMouseButtonBinding(binding, for: buttonNumber, deviceKey: key)
+        } else {
+            viewModel.setMouseButtonBinding(binding, for: buttonNumber)
+        }
+    }
+
     private var buttonBindingsCard: some View {
         FluxCard(
             title: viewModel.tr("mouse.buttonsSection"),
@@ -326,39 +340,45 @@ struct MouseView: View {
                 }
             }
         ) {
+            if let mouse = selectedMouse {
+                Text("\(viewModel.tr("mouse.bindingsFor")) \(mouse.name)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
             buttonBindingRow(
                 title: viewModel.tr("mouse.btnBack"),
                 binding: Binding(
-                    get: { viewModel.activeProfile.sideButtonBack },
-                    set: { value in viewModel.setMouseButtonBinding(value, for: 3) }
+                    get: { binding(for: 3) },
+                    set: { setBinding($0, for: 3) }
                 )
             )
             buttonBindingRow(
                 title: viewModel.tr("mouse.btnForward"),
                 binding: Binding(
-                    get: { viewModel.activeProfile.sideButtonForward },
-                    set: { value in viewModel.setMouseButtonBinding(value, for: 4) }
+                    get: { binding(for: 4) },
+                    set: { setBinding($0, for: 4) }
                 )
             )
             buttonBindingRow(
                 title: viewModel.tr("mouse.btnMiddle"),
                 binding: Binding(
-                    get: { viewModel.activeProfile.middleButton },
-                    set: { value in viewModel.setMouseButtonBinding(value, for: 2) }
+                    get: { binding(for: 2) },
+                    set: { setBinding($0, for: 2) }
                 )
             )
 
-            ForEach(viewModel.activeProfile.configuredExtraButtonNumbers, id: \.self) { buttonNumber in
+            ForEach(viewModel.activeProfile.configuredExtraButtonNumbers(forKey: bindingDeviceKey), id: \.self) { buttonNumber in
                 HStack(spacing: 8) {
                     buttonBindingRow(
                         title: viewModel.tr("mouse.dynamicBtn", buttonNumber + 1, buttonNumber),
                         binding: Binding(
-                            get: { viewModel.activeProfile.binding(forMouseButton: buttonNumber) },
-                            set: { viewModel.setMouseButtonBinding($0, for: buttonNumber) }
+                            get: { binding(for: buttonNumber) },
+                            set: { setBinding($0, for: buttonNumber) }
                         )
                     )
                     Button(role: .destructive) {
-                        viewModel.removeExtraMouseButton(buttonNumber)
+                        viewModel.removeExtraMouseButton(buttonNumber, deviceKey: bindingDeviceKey)
                     } label: {
                         Image(systemName: "trash")
                     }

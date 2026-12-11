@@ -91,11 +91,11 @@ struct MenuBarView: View {
 
                     if viewModel.dpiMice.count > 1 {
                         Picker("", selection: Binding(
-                            get: { mouse.id },
+                            get: { mouse.profileKey },
                             set: { viewModel.selectedDPIMouseID = $0 }
                         )) {
                             ForEach(viewModel.dpiMice) { candidate in
-                                Text("\(candidate.name) (\(candidate.pidHex))").tag(candidate.id)
+                                Text("\(candidate.name) (\(candidate.pidHex))").tag(candidate.profileKey)
                             }
                         }
                         .labelsHidden()
