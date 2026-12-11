@@ -141,9 +141,11 @@ final class HIDPPChannel {
     }
 
     private func handleReport(_ report: [UInt8]) {
-        onAnyReport?()
         guard let message = HIDPPProtocol.parse(report) else { return }
         if message.isNotification {
+            // Only notifications schedule follow-up probes; triggering on
+            // responses created a request→probe→request storm.
+            onAnyReport?()
             onNotification?(message)
             return
         }

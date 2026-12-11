@@ -60,14 +60,19 @@ final class LogitechSession {
 
     private func isDevicePresent(_ index: UInt8) -> Bool {
         // Root feature (index 0x00) getFeature(0x0000) answers when a device
-        // sits behind this index.
-        channel.request(
-            deviceIndex: index,
-            featureIndex: 0x00,
-            functionID: 0,
-            parameters: [0x00, 0x00],
-            timeout: fullScanTimeout
-        ) != nil
+        // sits behind this index. Sleeping receivers may miss the first
+        // packet, so retry once.
+        for attempt in 0..<2 {
+            let response = channel.request(
+                deviceIndex: index,
+                featureIndex: 0x00,
+                functionID: 0,
+                parameters: [0x00, 0x00],
+                timeout: attempt == 0 ? fullScanTimeout : fullScanTimeout + 0.2
+            )
+            if response != nil { return true }
+        }
+        return false
     }
 
     private var fullScanTimeout: TimeInterval { 0.3 }

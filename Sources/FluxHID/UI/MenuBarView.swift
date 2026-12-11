@@ -74,7 +74,7 @@ struct MenuBarView: View {
 
             Divider()
 
-            if let mouse = viewModel.primaryMouse, mouse.capabilities.supportsDPI {
+            if let mouse = viewModel.dpiCapableMouse {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {
                         Text(viewModel.tr("menubar.dpiQuick"))

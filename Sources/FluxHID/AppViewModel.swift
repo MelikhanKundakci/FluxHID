@@ -142,6 +142,12 @@ final class AppViewModel: ObservableObject {
     var keyboards: [PeripheralState] { deviceStore.keyboards }
     var dongles: [PeripheralState] { deviceStore.dongles }
     var primaryMouse: PeripheralState? { deviceStore.primaryMouse }
+
+    /// First mouse that actually exposes DPI controls (menu-bar quick select,
+    /// sniper). Prefers the Bragi mouse when several mice are present.
+    var dpiCapableMouse: PeripheralState? {
+        deviceStore.mice.first { $0.capabilities.supportsDPI }
+    }
     var primaryKeyboard: PeripheralState? { deviceStore.primaryKeyboard }
     var controllableDevices: [PeripheralState] { deviceStore.controllableDevices }
     var rgbDevices: [PeripheralState] { deviceStore.rgbDevices }
