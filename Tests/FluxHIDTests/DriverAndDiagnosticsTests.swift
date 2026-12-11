@@ -1,0 +1,119 @@
+@testable import FluxHIDCore
+import AppKit
+import XCTest
+
+private final class MockVendorDriver: PeripheralDriver, @unchecked Sendable {
+    let driverID = "dev.fluxhid.driver.mock"
+    let displayName = "Mock Vendor"
+    let supportedVendorIDs: Set<UInt16> = [0x046D]
+    let supportedUsagePages: Set<UInt32> = [0xFF00]
+
+    func matches(vendorID: UInt16, productID: UInt16) -> Bool {
+        vendorID == 0x046D
+    }
+
+    func describeDevice(vendorID: UInt16, productID: UInt16, fallbackName: String?) -> KnownHIDDevice {
+        KnownHIDDevice(vid: vendorID, pid: productID, name: "Mock Mouse", kind: .mouse, supportsDPI: true)
+    }
+}
+
+final class DriverAndDiagnosticsTests: XCTestCase {
+    func testDriverRegistryAndCustomDriverRegistration() {
+        let registry = DriverRegistry()
+        XCTAssertTrue(registry.allSupportedVendorIDs.contains(0x1B1C))
+
+        let mock = MockVendorDriver()
+        registry.register(mock)
+        registry.register(mock) // Idempotent duplicate registration
+        XCTAssertEqual(registry.registeredDrivers().count, 2)
+        XCTAssertTrue(registry.allSupportedVendorIDs.contains(0x046D))
+
+        let described = registry.describeDevice(vendorID: 0x046D, productID: 0xC08B, fallbackName: nil)
+        XCTAssertEqual(described.name, "Mock Mouse")
+        XCTAssertEqual(described.kind, .mouse)
+    }
+
+    func testDiagnosticsMarkdownReportAnonymizesSerials() {
+        let mouse = PeripheralState(
+            id: "2B32:1",
+            dongleKey: "2B00:20120000",
+            name: "CORSAIR IRONCLAW RGB WIRELESS SE",
+            vid: 0x1B1C,
+            pid: 0x2B32,
+            kind: .mouse,
+            protocolKind: .bragi,
+            capabilities: DeviceCapabilities(supportsBattery: true, supportsDPI: true, ledZoneCount: 6),
+            childId: 1,
+            locationID: 0x20120000,
+            serialNumber: "SECRET_SERIAL_12345",
+            batteryPercent: 48,
+            pollingRate: .hz1000,
+            dpiX: 1500,
+            firmwareVersion: "v7.7.22"
+        )
+
+        let report = DiagnosticsFormatter.markdownReport(devices: [mouse], hubWarnings: [], icueStatus: ICUEStatus())
+        XCTAssertTrue(report.contains("0x2B32"))
+        XCTAssertTrue(report.contains("v7.7.22"))
+        XCTAssertTrue(report.contains("Bragi HID"))
+        XCTAssertFalse(report.contains("SECRET_SERIAL_12345"))
+    }
+
+    func testNativeSwipeDefaultsAndLabels() {
+        let profile = DeviceProfile()
+        XCTAssertEqual(profile.sideButtonBack.action, .nativeSwipeBack)
+        XCTAssertEqual(profile.sideButtonForward.action, .nativeSwipeForward)
+
+        let enLabel = MouseButtonAction.nativeSwipeBack.displayName(in: .english)
+        let deLabel = MouseButtonAction.nativeSwipeBack.displayName(in: .german)
+        XCTAssertTrue(enLabel.contains("Navigate Back"))
+        XCTAssertTrue(deLabel.contains("Zurück navigieren"))
+        XCTAssertFalse(enLabel.contains("SaneSideButtons"))
+        XCTAssertFalse(deLabel.contains("SaneSideButtons"))
+        XCTAssertEqual(MouseButtonAction.browserBack.displayName(in: .english), "Shortcut Back (⌘←)")
+    }
+
+    func testNavigationSwipeEventBuilderConstants() {
+        XCTAssertEqual(NavigationSwipeEventBuilder.cgsGestureEventType, 29)
+        XCTAssertEqual(NavigationSwipeEventBuilder.ioHIDNavigationSwipeType, 16)
+        XCTAssertEqual(NavigationSwipeEventBuilder.Direction.back.rawValue, 4)
+        XCTAssertEqual(NavigationSwipeEventBuilder.Direction.forward.rawValue, 8)
+        XCTAssertEqual(NavigationSwipeEventBuilder.Phase.began.rawValue, 1)
+        XCTAssertEqual(NavigationSwipeEventBuilder.Phase.ended.rawValue, 4)
+
+        if let backCG = NavigationSwipeEventBuilder.makeSwipeEvent(direction: .back, phase: .began),
+           let backNS = NSEvent(cgEvent: backCG) {
+            XCTAssertEqual(backNS.type, .swipe)
+            XCTAssertEqual(backNS.deltaX, 1.0)
+            XCTAssertEqual(backNS.deltaY, 0.0)
+        }
+        if let fwdCG = NavigationSwipeEventBuilder.makeSwipeEvent(direction: .forward, phase: .ended),
+           let fwdNS = NSEvent(cgEvent: fwdCG) {
+            XCTAssertEqual(fwdNS.type, .swipe)
+            XCTAssertEqual(fwdNS.deltaX, -1.0)
+            XCTAssertEqual(fwdNS.deltaY, 0.0)
+        }
+    }
+
+    func testModifierKeyCodeClassificationAndBackwardsCompatibleProfileDecode() throws {
+        XCTAssertTrue(KeyChatterFilter.isModifierKeyCode(57))
+        XCTAssertTrue(KeyChatterFilter.isModifierKeyCode(55))
+        XCTAssertFalse(KeyChatterFilter.isModifierKeyCode(53))
+        XCTAssertFalse(KeyChatterFilter.isModifierKeyCode(0))
+
+        let legacyProfileJSON = """
+        {
+          "name": "Legacy",
+          "antiChatterEnabled": true,
+          "debounceThresholdMs": 40,
+          "sideButtonBack": { "action": "nativeSwipeBack" },
+          "sideButtonForward": { "action": "nativeSwipeForward" },
+          "middleButton": { "action": "passthrough" }
+        }
+        """.data(using: .utf8)!
+        let decoded = try SettingsStore.decodeProfile(from: legacyProfileJSON)
+        XCTAssertEqual(decoded.name, "Legacy")
+        XCTAssertEqual(decoded.extraButton5, MouseButtonBinding(action: .passthrough))
+        XCTAssertEqual(decoded.sideButtonBack.action, .nativeSwipeBack)
+    }
+}

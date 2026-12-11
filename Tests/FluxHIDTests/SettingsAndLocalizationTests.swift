@@ -1,0 +1,94 @@
+@testable import FluxHIDCore
+import XCTest
+
+final class SettingsAndLocalizationTests: XCTestCase {
+    func testSettingsSaveAndLoadRoundTripWithProfilesAndMacros() throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let fileURL = tempDir.appendingPathComponent("settings.json")
+        let store = SettingsStore(fileURL: fileURL)
+
+        let macro = MacroDefinition(name: "GG", steps: [.text("gg"), .delayMs(20), .keyTap(keyCode: 36)])
+        var profile = DeviceProfile(name: "FPS")
+        profile.linkedAppBundleID = "com.valvesoftware.steam"
+        profile.sniperDPI = 450
+        profile.sideButtonBack = MouseButtonBinding(action: .passthrough, macroID: macro.id)
+        profile.rgb = RGBConfig(effect: .rainbowWave, primaryColorHex: "#FF00AA", brightnessPercent: 75, speed: 1.4)
+
+        let settings = AppSettings(
+            language: .english,
+            profiles: [profile],
+            activeProfileID: profile.id,
+            autoSwitchProfiles: true,
+            macros: [macro],
+            lowBatteryAlertsEnabled: true,
+            lowBatteryAlertThreshold: 20,
+            launchAtLogin: false,
+            pollIntervalSeconds: 25
+        )
+
+        try store.save(settings)
+        let loaded = store.load()
+        XCTAssertEqual(loaded, settings)
+
+        // Also test single-profile export/import JSON round-trip
+        let exported = try SettingsStore.encodeProfile(profile)
+        let imported = try SettingsStore.decodeProfile(from: exported)
+        XCTAssertEqual(imported, profile)
+    }
+
+    func testLanguageSystemResolutionDefaultsToEnglishExceptGerman() {
+        XCTAssertEqual(AppLanguage.system.resolved(preferredLanguages: ["en-US"]), .english)
+        XCTAssertEqual(AppLanguage.system.resolved(preferredLanguages: ["fr-FR"]), .english)
+        XCTAssertEqual(AppLanguage.system.resolved(preferredLanguages: ["de-DE"]), .german)
+        XCTAssertEqual(AppLanguage.english.resolved(preferredLanguages: ["de-DE"]), .english)
+        XCTAssertEqual(AppLanguage.german.resolved(preferredLanguages: ["en-US"]), .german)
+
+        XCTAssertEqual(L10n.tr("tab.overview", lang: .english), "Overview")
+        XCTAssertEqual(L10n.tr("tab.overview", lang: .german), "Übersicht")
+    }
+
+    func testProfileAndKeyRemapDeletion() {
+        var profileA = DeviceProfile(name: "A")
+        let remap1 = KeyRemapRule(fromKeyCode: 57, toKeyCode: 53)
+        let remap2 = KeyRemapRule(fromKeyCode: 58, toKeyCode: 55)
+        profileA.keyRemaps = [remap1, remap2]
+        profileA.keyRemaps.removeAll { $0.id == remap1.id }
+        XCTAssertEqual(profileA.keyRemaps, [remap2])
+
+        let profileB = DeviceProfile(name: "B")
+        var settings = AppSettings(profiles: [profileA, profileB], activeProfileID: profileB.id)
+        settings.profiles.removeAll { $0.id == profileB.id }
+        settings.sanitize()
+        XCTAssertEqual(settings.profiles.count, 1)
+        XCTAssertEqual(settings.activeProfileID, profileA.id)
+    }
+
+    func testMenuBarMultiDeviceBatteryFormatting() {
+        let mouse = PeripheralState(
+            id: "M1", dongleKey: "D1", name: "IRONCLAW SE", vid: 0x1B1C, pid: 0x2B32,
+            kind: .mouse, childId: 1, locationID: 0x20120000, batteryPercent: 49
+        )
+        let kb = PeripheralState(
+            id: "K1", dongleKey: "D2", name: "K65 PLUS", vid: 0x1B1C, pid: 0x2B11,
+            kind: .keyboard, childId: 1, locationID: 0x20130000, batteryPercent: 84
+        )
+        let dongle = PeripheralState(
+            id: "D0", dongleKey: "D1", name: "Receiver", vid: 0x1B1C, pid: 0x2B00,
+            kind: .dongle, childId: 0, locationID: 0x20120000
+        )
+
+        let all = MenuBarBatteryDisplay.formatLabel(mode: .allDevices, selectedIDs: [], devices: [mouse, kb, dongle])
+        XCTAssertEqual(all, "M 49% · K 84%")
+
+        let selectedOnlyKB = MenuBarBatteryDisplay.formatLabel(mode: .selectedDevices, selectedIDs: ["K1"], devices: [mouse, kb, dongle])
+        XCTAssertEqual(selectedOnlyKB, "K 84%")
+
+        let primary = MenuBarBatteryDisplay.formatLabel(mode: .primaryOnly, selectedIDs: [], devices: [mouse, kb, dongle])
+        XCTAssertEqual(primary, "49%")
+
+        let iconOnly = MenuBarBatteryDisplay.formatLabel(mode: .iconOnly, selectedIDs: [], devices: [mouse, kb, dongle])
+        XCTAssertNil(iconOnly)
+    }
+}

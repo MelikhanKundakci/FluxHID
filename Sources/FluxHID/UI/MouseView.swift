@@ -1,0 +1,330 @@
+import FluxHIDCore
+import SwiftUI
+
+struct MouseView: View {
+    @ObservedObject var viewModel: AppViewModel
+    @State private var selectedMouseID: String?
+    @State private var selectedStageIndex: Int = 0
+    @State private var linkLiveXY: Bool = true
+
+    private var selectedMouse: PeripheralState? {
+        if let selectedMouseID, let found = viewModel.mice.first(where: { $0.id == selectedMouseID }) {
+            return found
+        }
+        return viewModel.mice.first
+    }
+
+    private var clampedStageIndex: Int {
+        min(max(0, selectedStageIndex), max(0, viewModel.activeProfile.dpiStages.count - 1))
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                hardwareCard
+                macOSPointersCard
+                buttonBindingsCard
+            }
+            .padding(24)
+        }
+        .navigationTitle(viewModel.tr("tab.mouse"))
+    }
+
+    private var hardwareCard: some View {
+        FluxCard(title: viewModel.tr("mouse.hardwareSection"), symbol: "computermouse.fill") {
+            if viewModel.mice.isEmpty {
+                Text(viewModel.tr("mouse.noMouse"))
+                    .foregroundStyle(.secondary)
+            } else {
+                if viewModel.mice.count > 1 {
+                    Picker(viewModel.tr("mouse.selectDevice"), selection: Binding(
+                        get: { selectedMouse?.id ?? "" },
+                        set: { selectedMouseID = $0 }
+                    )) {
+                        ForEach(viewModel.mice) { m in
+                            Text("\(m.name) (\(m.pidHex))").tag(m.id)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                }
+
+                if let mouse = selectedMouse {
+                    HStack {
+                        Text(mouse.name)
+                            .font(.subheadline.weight(.semibold))
+                        Text(mouse.pidHex)
+                            .font(.caption.monospaced())
+                            .foregroundStyle(.secondary)
+                        ProtocolPill(text: mouse.protocolKind.rawValue)
+                        Spacer()
+                        if let currentDPI = mouse.dpiX {
+                            Text(viewModel.tr("mouse.activeDPI", currentDPI))
+                                .font(.callout.monospacedDigit().weight(.semibold))
+                                .foregroundStyle(.cyan)
+                        }
+                    }
+
+                    if mouse.protocolKind == .bragi {
+                        if mouse.capabilities.supportsDPI && !viewModel.activeProfile.dpiStages.isEmpty {
+                            dpiStagesEditor(mouse: mouse)
+                        }
+
+                        if mouse.capabilities.supportsPollingRate {
+                            HStack {
+                                Text(viewModel.tr("mouse.pollingRate"))
+                                Spacer()
+                                Picker("", selection: Binding(
+                                    get: { mouse.pollingRate ?? viewModel.activeProfile.preferredPollingRate },
+                                    set: { viewModel.setPollingRate($0, for: mouse) }
+                                )) {
+                                    ForEach(PollingRate.allCases) { rate in
+                                        Text(rate.shortLabel).tag(rate)
+                                    }
+                                }
+                                .labelsHidden()
+                                .pickerStyle(.segmented)
+                                .frame(maxWidth: 340)
+                            }
+                        }
+
+                        if mouse.capabilities.supportsAngleSnapping {
+                            Toggle(
+                                viewModel.tr("mouse.angleSnapping"),
+                                isOn: Binding(
+                                    get: { mouse.angleSnapping ?? viewModel.activeProfile.angleSnapping },
+                                    set: { viewModel.setAngleSnapping($0, for: mouse) }
+                                )
+                            )
+                        }
+                    } else {
+                        Text(viewModel.tr("mouse.nonBragiNote", mouse.protocolKind.rawValue))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+        }
+    }
+
+    private func dpiStagesEditor(mouse: PeripheralState) -> some View {
+        let idx = clampedStageIndex
+        let stage = viewModel.activeProfile.dpiStages[idx]
+
+        return VStack(alignment: .leading, spacing: 12) {
+            Text(viewModel.tr("mouse.dpiStages"))
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+
+            // 5 clean selectable stage pills
+            HStack(spacing: 8) {
+                ForEach(Array(viewModel.activeProfile.dpiStages.enumerated()), id: \.element.id) { stageIdx, st in
+                    Button {
+                        selectedStageIndex = stageIdx
+                        viewModel.selectDPIStage(index: stageIdx, for: mouse)
+                    } label: {
+                        VStack(spacing: 2) {
+                            Text(viewModel.tr("mouse.stageLabel", stageIdx + 1))
+                                .font(.caption2)
+                            Text("\(st.dpiX)")
+                                .font(.callout.bold().monospacedDigit())
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 6)
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(idx == stageIdx ? .cyan : .secondary)
+                }
+            }
+
+            // Editor for currently selected stage
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Toggle(viewModel.tr("mouse.linkXY"), isOn: Binding(
+                        get: { viewModel.activeProfile.dpiStages[idx].linkXY },
+                        set: {
+                            viewModel.activeProfile.dpiStages[idx].linkXY = $0
+                            linkLiveXY = $0
+                        }
+                    ))
+                    Spacer()
+                    Button(viewModel.tr("mouse.applyDPI")) {
+                        let st = viewModel.activeProfile.dpiStages[idx]
+                        viewModel.selectDPIStage(index: idx, for: mouse)
+                        viewModel.setDPI(dpiX: st.dpiX, dpiY: st.linkXY ? st.dpiX : st.dpiY, for: mouse)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                }
+
+                HStack {
+                    Text("X: \(stage.dpiX) DPI")
+                        .font(.callout.monospacedDigit())
+                        .frame(width: 95, alignment: .leading)
+                    Slider(
+                        value: Binding(
+                            get: { Double(viewModel.activeProfile.dpiStages[idx].dpiX) },
+                            set: { val in
+                                viewModel.activeProfile.dpiStages[idx].dpiX = Int(val)
+                                if viewModel.activeProfile.dpiStages[idx].linkXY {
+                                    viewModel.activeProfile.dpiStages[idx].dpiY = Int(val)
+                                }
+                            }
+                        ),
+                        in: 200...18000,
+                        step: 50
+                    )
+                }
+
+                if !stage.linkXY {
+                    HStack {
+                        Text("Y: \(stage.dpiY) DPI")
+                            .font(.callout.monospacedDigit())
+                            .frame(width: 95, alignment: .leading)
+                        Slider(
+                            value: Binding(
+                                get: { Double(viewModel.activeProfile.dpiStages[idx].dpiY) },
+                                set: { viewModel.activeProfile.dpiStages[idx].dpiY = Int($0) }
+                            ),
+                            in: 200...18000,
+                            step: 50
+                        )
+                    }
+                }
+
+                HStack {
+                    Text(viewModel.tr("mouse.sniperDPI"))
+                        .font(.callout)
+                    Slider(
+                        value: Binding(
+                            get: { Double(viewModel.activeProfile.sniperDPI) },
+                            set: { viewModel.activeProfile.sniperDPI = Int($0) }
+                        ),
+                        in: 200...3200,
+                        step: 50
+                    )
+                    Text("\(viewModel.activeProfile.sniperDPI) DPI")
+                        .font(.callout.monospacedDigit())
+                        .frame(width: 80, alignment: .trailing)
+                }
+            }
+            .padding(12)
+            .background(.quaternary.opacity(0.3), in: RoundedRectangle(cornerRadius: 10))
+        }
+    }
+
+    private var macOSPointersCard: some View {
+        FluxCard(title: viewModel.tr("mouse.macosSection"), symbol: "cursorarrow.motionlines") {
+            Toggle(viewModel.tr("mouse.disableAccel"), isOn: Binding(
+                get: { viewModel.activeProfile.disableMouseAcceleration },
+                set: { viewModel.activeProfile.disableMouseAcceleration = $0 }
+            ))
+
+            HStack {
+                Text(viewModel.tr("mouse.sensitivity"))
+                Slider(
+                    value: Binding(
+                        get: { viewModel.activeProfile.mouseSensitivity },
+                        set: { viewModel.activeProfile.mouseSensitivity = $0 }
+                    ),
+                    in: 0.2...3.0,
+                    step: 0.05
+                )
+                Text(String(format: "%.2fx", viewModel.activeProfile.mouseSensitivity))
+                    .monospacedDigit()
+                    .frame(width: 55, alignment: .trailing)
+            }
+
+            Toggle(viewModel.tr("mouse.reverseScroll"), isOn: Binding(
+                get: { viewModel.activeProfile.mouseReverseScroll },
+                set: { viewModel.activeProfile.mouseReverseScroll = $0 }
+            ))
+
+            HStack {
+                Text(viewModel.tr("mouse.scrollSpeed"))
+                Slider(
+                    value: Binding(
+                        get: { viewModel.activeProfile.mouseScrollMultiplier },
+                        set: { viewModel.activeProfile.mouseScrollMultiplier = $0 }
+                    ),
+                    in: 0.5...5.0,
+                    step: 0.25
+                )
+                Text(String(format: "%.2fx", viewModel.activeProfile.mouseScrollMultiplier))
+                    .monospacedDigit()
+                    .frame(width: 55, alignment: .trailing)
+            }
+        }
+    }
+
+    private var buttonBindingsCard: some View {
+        FluxCard(title: viewModel.tr("mouse.buttonsSection"), symbol: "hand.tap.fill") {
+            buttonBindingRow(
+                title: viewModel.tr("mouse.btnBack"),
+                binding: Binding(
+                    get: { viewModel.activeProfile.sideButtonBack },
+                    set: { viewModel.activeProfile.sideButtonBack = $0 }
+                )
+            )
+            buttonBindingRow(
+                title: viewModel.tr("mouse.btnForward"),
+                binding: Binding(
+                    get: { viewModel.activeProfile.sideButtonForward },
+                    set: { viewModel.activeProfile.sideButtonForward = $0 }
+                )
+            )
+            buttonBindingRow(
+                title: viewModel.tr("mouse.btnMiddle"),
+                binding: Binding(
+                    get: { viewModel.activeProfile.middleButton },
+                    set: { viewModel.activeProfile.middleButton = $0 }
+                )
+            )
+            buttonBindingRow(
+                title: viewModel.tr("mouse.btnExtra5"),
+                binding: Binding(
+                    get: { viewModel.activeProfile.extraButton5 },
+                    set: { viewModel.activeProfile.extraButton5 = $0 }
+                )
+            )
+
+            Divider()
+
+            HStack(spacing: 8) {
+                Image(systemName: viewModel.lastObservedMouseButton == nil ? "computermouse" : "checkmark.circle.fill")
+                    .foregroundStyle(viewModel.lastObservedMouseButton == nil ? Color.secondary : Color.cyan)
+                if let btnIndex = viewModel.lastObservedMouseButton {
+                    Text(viewModel.tr("mouse.lastButton", Int(btnIndex) + 1, Int(btnIndex)))
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.cyan)
+                } else {
+                    Text(viewModel.tr("mouse.pressToTest"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+            }
+        }
+    }
+
+    private func buttonBindingRow(title: String, binding: Binding<MouseButtonBinding>) -> some View {
+        HStack {
+            Text(title)
+            Spacer()
+            Picker("", selection: binding) {
+                ForEach(MouseButtonAction.allCases) { action in
+                    Text(action.displayName(in: viewModel.settings.language))
+                        .tag(MouseButtonBinding(action: action, macroID: nil))
+                }
+                if !viewModel.settings.macros.isEmpty {
+                    Divider()
+                    ForEach(viewModel.settings.macros) { macro in
+                        Text("Macro: \(macro.name)")
+                            .tag(MouseButtonBinding(action: .passthrough, macroID: macro.id))
+                    }
+                }
+            }
+            .labelsHidden()
+            .frame(maxWidth: 260)
+        }
+    }
+}

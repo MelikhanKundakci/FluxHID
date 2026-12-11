@@ -1,0 +1,116 @@
+<p align="center">
+  <img src="docs/assets/banner.png" alt="FluxHID Banner" width="100%" />
+</p>
+
+<h1 align="center">FluxHID</h1>
+
+<p align="center">
+  <strong>A lightweight, native macOS peripheral control center replacing bloated vendor suites.</strong><br/>
+  Deep Corsair Bragi / Slipstream / K65 PLUS hardware control + universal macOS input tools for <em>any</em> mouse or keyboard.
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/macOS-14.0%2B-blue" alt="macOS 14.0+" />
+  <img src="https://img.shields.io/badge/Arch-Universal%20(arm64%20%2B%20x86__64)-brightgreen" alt="Universal Binary" />
+  <img src="https://img.shields.io/badge/Swift-6.0-orange" alt="Swift 6.0" />
+  <img src="https://img.shields.io/badge/License-MIT-lightgrey" alt="MIT License" />
+</p>
+
+---
+
+## Why FluxHID?
+
+Vendor suites on macOS frequently suffer from memory leaks, background HID packet floods, wireless dropouts, and missing macOS ergonomics. **FluxHID** is built natively in SwiftUI + IOKit HID + CoreGraphics:
+
+- **Zero background bloat:** Lightweight menu bar + card dashboard app, no Electron or Qt runtime.
+- **Multi-Device Menu Bar Battery:** Display live battery percentages for all wireless devices (`M 49% · K 84%`), selected devices only, primary only, or icon only.
+- **Universal Native Back/Forward Navigation:** Built-in layout-independent Back/Forward actions (`Navigate Back` / `Navigate Forward`) for mouse side buttons — works seamlessly across Safari, Chrome, Finder, and German/US/ISO keyboard layouts.
+- **Anti-Chatter (Double-Typing Fix):** Global and per-key debounce filter (`0–120 ms`) via `CGEventTap` without breaking macOS key hold auto-repeat.
+- **True macOS Mouse Fixes:** Disable pointer acceleration (linear tracking), reverse mouse wheel scroll **without** changing your MacBook Trackpad, and remap side/middle buttons to system actions, Sniper DPI, or custom macros.
+- **Full Bragi & K65 PLUS `0x6D60` RGB Engine:** Live RGB preview, Hardware/Onboard mode, Solid Color, Rainbow Wave, Breathing, Color Cycle, Battery Indicator, Off, Brightness, and Sync All Devices.
+- **Extensible `PeripheralDriver` Architecture:** Built-in `CorsairBragiDriver` plus a clean `PeripheralDriver` protocol & `DriverRegistry` so contributors can add Logitech HID++, Keychron, or other vendors easily ([docs/ADDING_A_DRIVER.md](docs/ADDING_A_DRIVER.md)).
+- **Multilingual UI:** Defaults to English (or auto-detects macOS system language for English & German) with an instant switcher.
+
+---
+
+## Feature Comparison
+
+| Feature | FluxHID | Legacy Vendor Suites on macOS |
+| --- | --- | --- |
+| Native SwiftUI + Apple Silicon / Intel Universal | ✅ Yes | ❌ Heavy runtime / high RAM |
+| Bragi Wireless & Wired HID (`0xFF42`, 64B & 1024B) | ✅ Yes | ⚠️ Frequent HID queue stalls |
+| K65 PLUS Wireless `0x6D60` Hardware RGB | ✅ Yes | ⚠️ Limited / unstable |
+| Multi-Device Menu Bar Battery (`M 49% · K 84%`) | ✅ Configurable | ❌ Single / unreliable |
+| Universal Back/Forward Side Buttons | ✅ Layout-independent | ❌ Requires separate app |
+| Software Anti-Chatter (Double-Typing Debounce) | ✅ Global + Per-Key | ❌ Not included |
+| Mouse-Only Reverse Scroll (Trackpad Untouched) | ✅ Yes | ❌ Coupled to Trackpad |
+| Disable macOS Mouse Acceleration (Linear Mode) | ✅ Yes | ❌ Not included |
+| 5 Editable DPI Stages + Sniper DPI + X/Y Split | ✅ Yes | ✅ Yes |
+| Per-App Automatic Profile Switching + JSON Export | ✅ Yes | ✅ Yes |
+| 2.4 GHz USB Hub Co-Location Diagnostics | ✅ Yes | ❌ Not included |
+
+---
+
+## Supported Hardware
+
+FluxHID's **Input Engine** (Anti-Chatter, Universal Back/Forward navigation, linear mouse, mouse-only scroll, key remaps, macros) works universally with **any** mouse or keyboard on macOS.
+
+Hardware telemetry, DPI, polling rate, sleep timer, and RGB control support **80+ Corsair (`0x1B1C`) devices** via `CorsairBragiDriver`:
+- **Receivers:** Slipstream (`0x2B00`, `0x1BA6`), K65 PLUS Receiver (`0x2B07`), K57 / IRONCLAW / HARPOON / DARK CORE receivers
+- **Mice:** IRONCLAW RGB WIRELESS SE (`0x2B32`), IRONCLAW (`0x1B5D`, `0x1B4C`), M65 family, SABRE family, SCIMITAR family, DARK CORE family, HARPOON family, NIGHTSABRE, KATAR, GLAIVE, M55, NIGHTSWORD
+- **Keyboards:** K65 PLUS WIRELESS (`0x2B10`, `0x2B11`), K65 / K65 MINI, K70 / K70 PRO / K70 CORE / K70 TKL, K100, K95, K55, K57, K60, K63, K68, STRAFE
+- **Accessories:** MM800 Polaris, MM700 RGB, ST100 RGB
+- **Unknown `0x1B1C` Bragi devices:** Automatically probed dynamically at runtime.
+
+---
+
+## Installation
+
+### Option 1: Download from GitHub Releases (Recommended)
+1. Download `FluxHID-*-macOS-Universal.dmg` (or `.zip`) from Releases and drag **FluxHID.app** into `/Applications`.
+2. **First-Time Launch (Gatekeeper):** Community builds without Apple Notarization trigger macOS Gatekeeper on first launch. Clear the quarantine flag once in Terminal:
+   ```bash
+   xattr -cr /Applications/FluxHID.app
+   open /Applications/FluxHID.app
+   ```
+
+### Option 2: Build from Source
+Requirements: macOS 14.0+ and Xcode 16+ / Swift 6.
+```bash
+git clone https://github.com/MelikhanKundakci/FluxHID.git
+cd FluxHID
+./scripts/build-app.sh
+./scripts/build-dmg.sh   # optional DMG installer
+open dist/FluxHID.app
+```
+
+### Run CLI Probe & Unit Tests
+```bash
+swift run fluxhid-probe
+swift test
+```
+
+---
+
+## Permissions & Stability Tips
+
+1. **Accessibility Permission:** Open **System Settings → Privacy & Security → Accessibility** and enable **FluxHID** for Anti-Chatter, Side-Button Navigation, Mouse-Only Scroll, Remaps, and Macros.
+2. **Stopping / Removing iCUE:** FluxHID detects user apps, root background services (`iCUEUpdateService` via Admin prompt), and DriverKit extensions (`VirtualHIDDeviceDriver.dext`). To completely uninstall iCUE, run `./scripts/uninstall-icue.sh`.
+3. **2.4 GHz Interference:** Never plug two 2.4 GHz receivers right next to each other on the same USB hub/dock. Use a short USB 2.0 extension cable to separate receivers spatially.
+
+---
+
+## Contributing & Extending
+
+We welcome Pull Requests for new devices and new vendor drivers!
+- Read [docs/ADDING_A_DRIVER.md](docs/ADDING_A_DRIVER.md) to add a PID or implement a new `PeripheralDriver`.
+- Read [CONTRIBUTING.md](CONTRIBUTING.md) for our clean-room & MIT contribution terms.
+- Found an unsupported device? Open **Diagnostics & Settings → Copy Device Dump for GitHub** and submit a Device Support issue.
+
+---
+
+## Credits, Trademark Disclaimer & License
+
+- **Independent Project:** **FluxHID** is an independent, community-driven open-source project and is **not** affiliated with, endorsed by, or sponsored by Corsair Gaming, Inc. All product names and trademarks belong to their respective owners and are used strictly for hardware compatibility identification.
+- **Protocol References:** Hardware protocol reverse-engineering references informed by [ckb-next](https://github.com/ckb-next/ckb-next) and [OpenLinkHub](https://github.com/jurkovic-nikola/OpenLinkHub) (clean-room Swift implementation, zero copied GPL source code).
+- **License:** Released under the [MIT License](LICENSE).

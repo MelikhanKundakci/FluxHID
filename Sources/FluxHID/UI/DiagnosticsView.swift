@@ -1,0 +1,293 @@
+import FluxHIDCore
+import SwiftUI
+
+struct DiagnosticsView: View {
+    @ObservedObject var viewModel: AppViewModel
+    @State private var didCopyDump = false
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                permissionsCard
+                menuBarBatteryCard
+                driversCard
+                icueConflictCard
+                generalCard
+                eventsCard
+            }
+            .padding(24)
+        }
+        .navigationTitle(viewModel.tr("tab.diagnostics"))
+    }
+
+    private var permissionsCard: some View {
+        FluxCard(title: viewModel.tr("diag.permissions"), symbol: "hand.raised.fill") {
+            HStack {
+                Label(
+                    viewModel.hasAccessibilityPermission ? viewModel.tr("diag.axGranted") : viewModel.tr("diag.axMissing"),
+                    systemImage: viewModel.hasAccessibilityPermission ? "checkmark.circle.fill" : "xmark.circle.fill"
+                )
+                .foregroundStyle(viewModel.hasAccessibilityPermission ? .green : .red)
+                Spacer()
+                Button(viewModel.tr("banner.axOpenSettings")) {
+                    viewModel.openAccessibilitySettings()
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+                Button(viewModel.tr("banner.axRevealFinder")) {
+                    viewModel.revealAppInFinder()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                Button(viewModel.tr("banner.axRelaunch")) {
+                    viewModel.relaunchApp()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
+
+            HStack {
+                Text(viewModel.tr("diag.bundlePath"))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Text(InputInterceptor.currentBundlePath)
+                    .font(.caption.monospaced())
+                    .textSelection(.enabled)
+            }
+
+            Label(
+                viewModel.isEventTapActive ? viewModel.tr("diag.tapActive") : viewModel.tr("diag.tapInactive"),
+                systemImage: viewModel.isEventTapActive ? "checkmark.circle.fill" : "pause.circle.fill"
+            )
+            .foregroundStyle(viewModel.isEventTapActive ? .green : .orange)
+        }
+    }
+
+    private var menuBarBatteryCard: some View {
+        FluxCard(title: viewModel.tr("menubar.bat.title"), symbol: "battery.100percent") {
+            Picker("", selection: $viewModel.settings.menuBarBatteryDisplay) {
+                ForEach(MenuBarBatteryDisplay.allCases) { mode in
+                    Text(mode.displayName(in: viewModel.settings.language)).tag(mode)
+                }
+            }
+            .labelsHidden()
+            .pickerStyle(.menu)
+
+            if viewModel.settings.menuBarBatteryDisplay == .selectedDevices {
+                if viewModel.batteryDevices.isEmpty {
+                    Text(viewModel.tr("overview.noDevicesTitle"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else {
+                    VStack(alignment: .leading, spacing: 6) {
+                        ForEach(viewModel.batteryDevices) { dev in
+                            Toggle(isOn: Binding(
+                                get: { viewModel.settings.menuBarSelectedDeviceIDs.contains(dev.id) },
+                                set: { _ in viewModel.toggleMenuBarDevice(id: dev.id) }
+                            )) {
+                                HStack {
+                                    Text(dev.name)
+                                    if let bat = dev.batteryPercent {
+                                        Text("(\(bat)%)")
+                                            .foregroundStyle(.secondary)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    .padding(10)
+                    .background(.quaternary.opacity(0.32), in: RoundedRectangle(cornerRadius: 8))
+                }
+            }
+
+            if let preview = viewModel.menuBarTextBadge {
+                Text(viewModel.tr("menubar.bat.preview", preview))
+                    .font(.caption.monospaced())
+                    .foregroundStyle(.cyan)
+            }
+        }
+    }
+
+    private var icueConflictCard: some View {
+        FluxCard(title: viewModel.tr("diag.icueSection"), symbol: "exclamationmark.triangle.fill", accent: .orange) {
+            if viewModel.icueStatus.activeHIDConflicts.isEmpty {
+                Label(viewModel.tr("diag.icueUserClear"), systemImage: "checkmark.circle.fill")
+                    .foregroundStyle(.green)
+            } else {
+                HStack {
+                    Label(
+                        viewModel.tr("diag.icueUserActive", viewModel.icueStatus.activeHIDConflicts.map(\.displayLabel).joined(separator: ", ")),
+                        systemImage: "exclamationmark.triangle.fill"
+                    )
+                    .foregroundStyle(.orange)
+                    Spacer()
+                    Button(viewModel.tr("banner.icueStopUser")) {
+                        viewModel.stopUserICUE()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.orange)
+                    .controlSize(.small)
+                }
+            }
+
+            if viewModel.icueStatus.rootBackgroundServices.isEmpty {
+                Label(viewModel.tr("diag.icueRootClear"), systemImage: "checkmark.circle.fill")
+                    .foregroundStyle(.green)
+            } else {
+                HStack {
+                    Label(
+                        viewModel.tr("diag.icueRootActive", viewModel.icueStatus.rootBackgroundServices.map(\.displayLabel).joined(separator: ", ")),
+                        systemImage: "lock.shield.fill"
+                    )
+                    .foregroundStyle(.orange)
+                    Spacer()
+                    Button(viewModel.tr("banner.icueStopAdmin")) {
+                        viewModel.stopRootICUEServices()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.red)
+                    .controlSize(.small)
+                }
+            }
+
+            if !viewModel.icueStatus.systemExtensions.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    Label(
+                        viewModel.tr("diag.icueDext", viewModel.icueStatus.systemExtensions.joined(separator: ", ")),
+                        systemImage: "info.circle"
+                    )
+                    .foregroundStyle(.secondary)
+                    Text(viewModel.tr("diag.icueDextHint"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text(viewModel.tr("diag.uninstallScript"))
+                    .font(.callout)
+                Text("scripts/uninstall-icue.sh")
+                    .font(.caption.monospaced())
+                    .padding(6)
+                    .background(.quaternary, in: RoundedRectangle(cornerRadius: 6))
+            }
+        }
+    }
+
+    private var driversCard: some View {
+        FluxCard(
+            title: viewModel.tr("diag.driversSection"),
+            symbol: "puzzlepiece.extension.fill",
+            headerAccessory: {
+                Button {
+                    viewModel.copyDiagnosticsDumpToClipboard()
+                    didCopyDump = true
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
+                        didCopyDump = false
+                    }
+                } label: {
+                    Label(
+                        didCopyDump ? viewModel.tr("diag.copied") : viewModel.tr("diag.copyDump"),
+                        systemImage: didCopyDump ? "checkmark" : "doc.on.doc"
+                    )
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+            }
+        ) {
+            ForEach(DriverRegistry.shared.registeredDrivers(), id: \.driverID) { drv in
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(drv.displayName)
+                            .font(.subheadline.weight(.semibold))
+                        Text(drv.driverID)
+                            .font(.caption.monospaced())
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Text("VIDs: " + drv.supportedVendorIDs.map { String(format: "0x%04X", $0) }.joined(separator: ", "))
+                        .font(.caption.monospaced())
+                        .foregroundStyle(.cyan)
+                }
+                .padding(8)
+                .background(.quaternary.opacity(0.32), in: RoundedRectangle(cornerRadius: 8))
+            }
+        }
+    }
+
+    private var generalCard: some View {
+        FluxCard(title: viewModel.tr("diag.generalSection"), symbol: "gearshape.fill") {
+            Stepper(
+                viewModel.tr("diag.pollInterval", viewModel.settings.pollIntervalSeconds),
+                value: $viewModel.settings.pollIntervalSeconds,
+                in: 5...300,
+                step: 5
+            )
+
+            Toggle(viewModel.tr("diag.lowBatEnable"), isOn: $viewModel.settings.lowBatteryAlertsEnabled)
+
+            Stepper(
+                viewModel.tr("diag.lowBatThreshold", viewModel.settings.lowBatteryAlertThreshold),
+                value: $viewModel.settings.lowBatteryAlertThreshold,
+                in: 5...50,
+                step: 5
+            )
+        }
+    }
+
+    private var eventsCard: some View {
+        FluxCard(
+            title: viewModel.tr("diag.eventsSection"),
+            symbol: "waveform.path.ecg",
+            headerAccessory: {
+                if !viewModel.connectionEvents.isEmpty {
+                    Button(viewModel.tr("diag.clearEvents")) {
+                        viewModel.clearEvents()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+            }
+        ) {
+            if viewModel.connectionEvents.isEmpty {
+                Text(viewModel.tr("diag.noEvents"))
+                    .foregroundStyle(.secondary)
+            } else {
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(viewModel.connectionEvents.prefix(30)) { event in
+                        HStack(alignment: .top, spacing: 10) {
+                            Text(event.timestamp, style: .time)
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                                .frame(width: 65, alignment: .leading)
+                            Text(event.kind.label(in: viewModel.settings.language))
+                                .font(.caption.weight(.semibold))
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(badgeColor(for: event.kind).opacity(0.18), in: Capsule())
+                                .foregroundStyle(badgeColor(for: event.kind))
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(event.deviceName)
+                                    .font(.callout.weight(.medium))
+                                Text(event.detail)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func badgeColor(for kind: ConnectionEvent.Kind) -> Color {
+        switch kind {
+        case .connected: return .green
+        case .disconnected: return .red
+        case .timeout: return .orange
+        case .icueConflict: return .orange
+        case .hubWarning: return .yellow
+        case .info: return .blue
+        }
+    }
+}

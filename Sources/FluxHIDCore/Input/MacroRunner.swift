@@ -1,0 +1,47 @@
+import CoreGraphics
+import Foundation
+
+/// Executes `MacroDefinition` sequences asynchronously without blocking the `CGEventTap`.
+public enum MacroRunner {
+    private static let queue = DispatchQueue(label: "dev.fluxhid.macro.runner", qos: .userInteractive)
+
+    public static func run(_ macro: MacroDefinition) {
+        queue.async {
+            guard let source = CGEventSource(stateID: .hidSystemState) else { return }
+
+            for step in macro.steps {
+                switch step.kind {
+                case .delayMs:
+                    let ms = max(1, min(10_000, step.delayMs))
+                    Thread.sleep(forTimeInterval: Double(ms) / 1000.0)
+
+                case .keyTap:
+                    let keyCode = CGKeyCode(step.keyCode)
+                    let flags = CGEventFlags(rawValue: step.modifiersRaw)
+                    if let down = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: true),
+                       let up = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: false) {
+                        down.flags = flags
+                        up.flags = flags
+                        down.post(tap: .cghidEventTap)
+                        Thread.sleep(forTimeInterval: 0.012)
+                        up.post(tap: .cghidEventTap)
+                    }
+
+                case .text:
+                    guard !step.text.isEmpty else { continue }
+                    for scalar in step.text.utf16 {
+                        var unit = scalar
+                        if let down = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: true),
+                           let up = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: false) {
+                            down.keyboardSetUnicodeString(stringLength: 1, unicodeString: &unit)
+                            up.keyboardSetUnicodeString(stringLength: 1, unicodeString: &unit)
+                            down.post(tap: .cghidEventTap)
+                            up.post(tap: .cghidEventTap)
+                            Thread.sleep(forTimeInterval: 0.004)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

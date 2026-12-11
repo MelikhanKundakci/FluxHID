@@ -1,0 +1,70 @@
+import Foundation
+
+/// Generates anonymized Markdown diagnostic reports for GitHub device-support and bug issues.
+public enum DiagnosticsFormatter {
+    public static func markdownReport(
+        devices: [PeripheralState],
+        hubWarnings: [USBHubWarning],
+        icueStatus: ICUEStatus,
+        appVersion: String = "1.0.0"
+    ) -> String {
+        let osVersion = ProcessInfo.processInfo.operatingSystemVersionString
+        #if arch(arm64)
+        let arch = "arm64 (Apple Silicon)"
+        #elseif arch(x86_64)
+        let arch = "x86_64 (Intel)"
+        #else
+        let arch = "unknown"
+        #endif
+
+        var lines: [String] = []
+        lines.append("### FluxHID Device Dump")
+        lines.append("- **App Version:** `\(appVersion)`")
+        lines.append("- **macOS:** `\(osVersion)`")
+        lines.append("- **Architecture:** `\(arch)`")
+        lines.append("- **Registered Drivers:** \(DriverRegistry.shared.registeredDrivers().map { "`\($0.driverID)`" }.joined(separator: ", "))")
+        lines.append("")
+
+        if devices.isEmpty {
+            lines.append("#### Connected Peripherals (0)")
+            lines.append("_None detected._")
+        } else {
+            lines.append("#### Connected Peripherals (\(devices.count))")
+            for dev in devices {
+                let fw = dev.firmwareVersion ?? "n/a"
+                let rate = dev.pollingRate?.shortLabel ?? "n/a"
+                let dpi = dev.dpiX.map { "\($0)" } ?? "n/a"
+                let bat = dev.batteryPercent.map { "\($0)%" } ?? "n/a"
+                lines.append(
+                    "- **\(dev.name)** | Kind: `\(dev.kind.rawValue)` | Protocol: `\(dev.protocolKind.rawValue)` | " +
+                    "VID: `0x\(String(format: "%04X", dev.vid))` | PID: `\(dev.pidHex)` | ChildID: `\(dev.childId)` | " +
+                    "FW: `\(fw)` | Poll: `\(rate)` | DPI: `\(dpi)` | Battery: `\(bat)` | Zones: `\(dev.capabilities.ledZoneCount)` | Loc: `\(dev.locationHex)`"
+                )
+            }
+        }
+
+        if !hubWarnings.isEmpty {
+            lines.append("")
+            lines.append("#### 2.4 GHz USB Hub Warnings")
+            for w in hubWarnings {
+                lines.append("- Hub Group `\(w.hubGroupHex)`: \(w.receivers.joined(separator: " + ")) (`\(w.locationIDs.joined(separator: ", "))`)")
+            }
+        }
+
+        if icueStatus.hasKillableConflicts || !icueStatus.systemExtensions.isEmpty {
+            lines.append("")
+            lines.append("#### Vendor Background Software")
+            if !icueStatus.activeHIDConflicts.isEmpty {
+                lines.append("- User processes: \(icueStatus.activeHIDConflicts.map(\.name).joined(separator: ", "))")
+            }
+            if !icueStatus.rootBackgroundServices.isEmpty {
+                lines.append("- Root services: \(icueStatus.rootBackgroundServices.map(\.name).joined(separator: ", "))")
+            }
+            if !icueStatus.systemExtensions.isEmpty {
+                lines.append("- DriverKit extensions: \(icueStatus.systemExtensions.count) active")
+            }
+        }
+
+        return lines.joined(separator: "\n")
+    }
+}
