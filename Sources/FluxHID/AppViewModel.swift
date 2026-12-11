@@ -113,11 +113,16 @@ final class AppViewModel: ObservableObject {
     }
 
     /// Single entry point for active-profile edits. The closure mutates a
-    /// copy; assignment triggers `commit(old:)` diff routing.
+    /// copy; assignment triggers `commit(old:)` diff routing. Navigation
+    /// fix (2026-12-11): also push the snapshot unconditionally — relying
+    /// solely on the didSet diff missed mutations that don't round-trip
+    /// through `settings` assignment cleanly (e.g. `profiles[i].x =`),
+    /// leaving the interceptor on a stale profile (dead side buttons).
     func mutateActiveProfile(_ edit: (inout DeviceProfile) -> Void) {
         var updated = settings.activeProfile
         edit(&updated)
         settings.activeProfile = updated
+        inputInterceptor.pushSnapshot(settings.activeProfile, macros: settings.macros)
     }
 
     var mice: [PeripheralState] { deviceStore.mice }
@@ -284,8 +289,10 @@ final class AppViewModel: ObservableObject {
 
     func activateProfile(_ profile: DeviceProfile) {
         settings.activeProfileID = profile.id
-        // commit() already routes the ID change; push hardware explicitly
-        // so activation applies immediately (or becomes pending).
+        // Navigation fix: always push the new active profile to the
+        // interceptor first (don't rely on commit diff catching the ID
+        // change — see mutateActiveProfile note).
+        inputInterceptor.pushSnapshot(settings.activeProfile, macros: settings.macros)
         pushDesiredHardware(profile, force: true)
         deviceStore.appendEvent(
             ConnectionEvent(deviceName: profile.name, kind: .info, detail: tr("log.profileActivated"))
@@ -655,6 +662,12 @@ final class AppViewModel: ObservableObject {
         var updated = settings.profiles[idx]
         update(&updated)
         settings.profiles[idx] = updated
+        // Navigation fix: editing the ACTIVE profile must reach the
+        // interceptor immediately (didSet diff alone was unreliable for
+        // in-place array-element writes).
+        if settings.profiles[idx].id == settings.activeProfileID {
+            inputInterceptor.pushSnapshot(settings.activeProfile, macros: settings.macros)
+        }
     }
 
     func exportProfileJSON(_ profile: DeviceProfile) {

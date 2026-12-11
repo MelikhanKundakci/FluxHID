@@ -1,0 +1,47 @@
+@_spi(Testing) import FluxHIDCore
+import AppKit
+import CoreGraphics
+import XCTest
+
+/// Regression tests for the 2026-12 side-button navigation breakage:
+/// after the 4b/4c refactors the interceptor could sit on a stale
+/// profile (no snapshot push), so Back/Forward bindings never fired
+/// while Passthrough buttons leaked through (heard as "3"/"1").
+final class NavigationRoutingTests: XCTestCase {
+    private func otherMouseEvent(buttonNumber: Int64, down: Bool = true) -> CGEvent {
+        let source = CGEventSource(stateID: .hidSystemState)!
+        let type: CGEventType = down ? .otherMouseDown : .otherMouseUp
+        let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: .zero, mouseButton: .center)!
+        event.setIntegerValueField(.mouseEventButtonNumber, value: buttonNumber)
+        return event
+    }
+
+    func testInterceptorReceivesBindingsViaPushSnapshot() {
+        // Start from a profile where side buttons are Passthrough, then
+        // pushSnapshot a profile where they navigate — the interceptor
+        // must follow the NEW snapshot (this is the activate/edit path).
+        var passthrough = DeviceProfile()
+        passthrough.sideButtonBack = MouseButtonBinding(action: .passthrough)
+        passthrough.sideButtonForward = MouseButtonBinding(action: .passthrough)
+        let interceptor = InputInterceptor(profile: passthrough, macros: [])
+
+        // Before push: passthrough leaks through.
+        XCTAssertNotNil(interceptor.handleOtherMouseEventForTesting(type: .otherMouseDown, event: otherMouseEvent(buttonNumber: 3)))
+
+        var navigating = DeviceProfile()
+        navigating.sideButtonBack = MouseButtonBinding(action: .nativeSwipeBack)
+        navigating.sideButtonForward = MouseButtonBinding(action: .nativeSwipeForward)
+        interceptor.pushSnapshot(navigating, macros: [])
+
+        XCTAssertNil(interceptor.handleOtherMouseEventForTesting(type: .otherMouseDown, event: otherMouseEvent(buttonNumber: 3)), "Back must be swallowed + navigate after push")
+        XCTAssertNil(interceptor.handleOtherMouseEventForTesting(type: .otherMouseDown, event: otherMouseEvent(buttonNumber: 4)), "Forward must be swallowed + navigate after push")
+        XCTAssertNil(interceptor.handleOtherMouseEventForTesting(type: .otherMouseUp, event: otherMouseEvent(buttonNumber: 3, down: false)))
+    }
+
+    func testDefaultProfileNavigatesOnSideButtons() {
+        let interceptor = InputInterceptor(profile: DeviceProfile(), macros: [])
+        XCTAssertNil(interceptor.handleOtherMouseEventForTesting(type: .otherMouseDown, event: otherMouseEvent(buttonNumber: 3)))
+        XCTAssertNil(interceptor.handleOtherMouseEventForTesting(type: .otherMouseDown, event: otherMouseEvent(buttonNumber: 4)))
+        XCTAssertNotNil(interceptor.handleOtherMouseEventForTesting(type: .otherMouseDown, event: otherMouseEvent(buttonNumber: 2)))
+    }
+}
