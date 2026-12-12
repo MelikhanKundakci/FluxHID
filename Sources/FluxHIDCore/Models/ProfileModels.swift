@@ -116,11 +116,36 @@ public struct KeyRemapRule: Codable, Equatable, Identifiable, Sendable {
     }
 }
 
+/// Runs a macro when a specific keyboard key is pressed.
+public struct KeyMacroBinding: Codable, Equatable, Identifiable, Sendable {
+    public let id: UUID
+    public var fromKeyCode: UInt16
+    public var macroID: UUID
+    public var isEnabled: Bool
+
+    public init(
+        id: UUID = UUID(),
+        fromKeyCode: UInt16,
+        macroID: UUID,
+        isEnabled: Bool = true
+    ) {
+        self.id = id
+        self.fromKeyCode = fromKeyCode
+        self.macroID = macroID
+        self.isEnabled = isEnabled
+    }
+}
+
 /// Single step in an executable macro sequence.
-public enum MacroStepKind: String, Codable, Sendable {
+public enum MacroStepKind: String, Codable, Sendable, CaseIterable {
     case text
     case keyTap
+    case mouseClick
     case delayMs
+
+    public func displayName(in language: AppLanguage = .english) -> String {
+        L10n.tr("macroStep.\(rawValue)", lang: language)
+    }
 }
 
 public struct MacroStep: Codable, Equatable, Identifiable, Sendable {
@@ -157,6 +182,11 @@ public struct MacroStep: Codable, Equatable, Identifiable, Sendable {
 
     public static func delayMs(_ ms: Int) -> MacroStep {
         MacroStep(kind: .delayMs, delayMs: max(1, ms))
+    }
+
+    /// `button`: 0 left, 1 right, 2 middle.
+    public static func mouseClick(button: UInt16) -> MacroStep {
+        MacroStep(kind: .mouseClick, keyCode: button)
     }
 }
 
@@ -304,6 +334,7 @@ public struct DeviceProfile: Codable, Equatable, Identifiable, Sendable {
     public var swapCommandOption: Bool
     public var capsLockToEscape: Bool
     public var keyRemaps: [KeyRemapRule]
+    public var keyMacroBindings: [KeyMacroBinding]
 
     // Lighting
     public var rgb: RGBConfig
@@ -337,6 +368,7 @@ public struct DeviceProfile: Codable, Equatable, Identifiable, Sendable {
         case swapCommandOption
         case capsLockToEscape
         case keyRemaps
+        case keyMacroBindings
         case rgb
     }
 
@@ -369,6 +401,7 @@ public struct DeviceProfile: Codable, Equatable, Identifiable, Sendable {
         swapCommandOption: Bool = false,
         capsLockToEscape: Bool = false,
         keyRemaps: [KeyRemapRule] = [],
+        keyMacroBindings: [KeyMacroBinding] = [],
         rgb: RGBConfig = RGBConfig()
     ) {
         self.id = id
@@ -399,6 +432,7 @@ public struct DeviceProfile: Codable, Equatable, Identifiable, Sendable {
         self.swapCommandOption = swapCommandOption
         self.capsLockToEscape = capsLockToEscape
         self.keyRemaps = keyRemaps
+        self.keyMacroBindings = keyMacroBindings
         self.rgb = rgb
     }
 
@@ -437,6 +471,7 @@ public struct DeviceProfile: Codable, Equatable, Identifiable, Sendable {
         self.swapCommandOption = try container.decodeIfPresent(Bool.self, forKey: .swapCommandOption) ?? false
         self.capsLockToEscape = try container.decodeIfPresent(Bool.self, forKey: .capsLockToEscape) ?? false
         self.keyRemaps = try container.decodeIfPresent([KeyRemapRule].self, forKey: .keyRemaps) ?? []
+        self.keyMacroBindings = try container.decodeIfPresent([KeyMacroBinding].self, forKey: .keyMacroBindings) ?? []
         self.rgb = try container.decodeIfPresent(RGBConfig.self, forKey: .rgb) ?? RGBConfig()
     }
 

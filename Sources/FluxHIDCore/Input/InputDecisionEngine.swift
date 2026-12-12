@@ -111,6 +111,18 @@ enum InputDecisionEngine {
         }
 
         let profile = snapshot.profile
+        if let rule = profile.keyMacroBindings.first(where: { $0.isEnabled && $0.fromKeyCode == keyCode }),
+           let macro = snapshot.macrosByID[rule.macroID] {
+            if isAutoRepeat {
+                return ([], .swallow(.runMacro(macro)))
+            }
+            if isKeyDown {
+                let effect = SideEffect.runMacro(macro)
+                return ([effect], .swallow(effect))
+            }
+            return ([], .swallow(.runMacro(macro)))
+        }
+
         var newKeyCode: UInt16? = nil
         var newFlags: CGEventFlags? = nil
 

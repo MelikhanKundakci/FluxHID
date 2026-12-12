@@ -29,6 +29,31 @@ public enum MacroRunner {
                         up.post(tap: .cghidEventTap)
                     }
 
+                case .mouseClick:
+                    let button = CGMouseButton(rawValue: UInt32(step.keyCode)) ?? .left
+                    let typeDown: CGEventType
+                    let typeUp: CGEventType
+                    switch button {
+                    case .left:
+                        typeDown = .leftMouseDown
+                        typeUp = .leftMouseUp
+                    case .right:
+                        typeDown = .rightMouseDown
+                        typeUp = .rightMouseUp
+                    default:
+                        typeDown = .otherMouseDown
+                        typeUp = .otherMouseUp
+                    }
+                    let point = CGEvent(source: nil)?.location ?? .zero
+                    if let down = CGEvent(mouseEventSource: source, mouseType: typeDown, mouseCursorPosition: point, mouseButton: button),
+                       let up = CGEvent(mouseEventSource: source, mouseType: typeUp, mouseCursorPosition: point, mouseButton: button) {
+                        down.setIntegerValueField(.eventSourceUserData, value: InputInterceptor.syntheticEventTag)
+                        up.setIntegerValueField(.eventSourceUserData, value: InputInterceptor.syntheticEventTag)
+                        down.post(tap: .cghidEventTap)
+                        Thread.sleep(forTimeInterval: 0.02)
+                        up.post(tap: .cghidEventTap)
+                    }
+
                 case .text:
                     guard !step.text.isEmpty else { continue }
                     for scalar in step.text.utf16 {

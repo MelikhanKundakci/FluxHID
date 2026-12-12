@@ -16,6 +16,13 @@
 - Lighting hides the RGB controls when no RGB-capable device is active and
   explains that many devices offer no RGB over Bluetooth (Corsair gate).
 
+### Macros: step editor and key triggers
+- Macro Studio now edits real step sequences: text, recorded key taps,
+  left/right/middle mouse clicks and delays, with reordering and deletion.
+- Macros can be triggered by mouse buttons **and by unused keyboard keys**
+  (Hardware & Remaps → Key → Macro); the original key is swallowed while
+  FluxHID runs. Test Run waits 2 s with a banner so you can switch apps.
+
 ### Input: phantom-click guard and macOS action catalog
 - Start the event tap before opening any HID interface and keep it alive
   (guarded) until the hardware-mode restore finishes on quit. Phantom

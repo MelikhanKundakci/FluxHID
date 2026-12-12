@@ -35,6 +35,7 @@ Vendor suites on macOS are often heavy, leak memory, flood the HID queue, lose w
 ## Feature highlights
 
 - **Per-device setup:** button bindings, DPI stages, Sniper DPI and vendor buttons are stored per physical device, with the profile as fallback. A HID-level check attributes clicks to the mouse that actually sent them.
+- **Macro studio with real steps:** type text, press recorded key combinations, left/right/middle mouse clicks and delays (e.g. 120 ms) in any order. Run macros from a mouse button, an unused keyboard key (Home/End/F13/…), or Test Run. The original key is swallowed while FluxHID runs.
 - **Searchable macOS action catalog:** Mission Control, App Exposé, Spaces, screenshots, Lock Screen, volume/brightness/media keys, window/tab shortcuts, copy/paste/cut/undo, DPI/profile cycling, **custom keyboard shortcuts** and **open app / URL** — all assignable to any mouse button.
 - **Corsair:** DPI stages, polling rate, angle snapping, sleep timer, white/RGB lighting (including K65 PLUS hardware mode), battery, firmware, vendor buttons, and Bluetooth battery via the macOS fallback.
 - **Logitech HID++ 2.0:** battery and device names, DPI with device-reported limits, keyboard backlight with live Fn-key updates, SmartShift (mode/threshold/torque), report rate where supported, firmware/model ID, and vendor extras. Works over Bolt, Unifying and Bluetooth.

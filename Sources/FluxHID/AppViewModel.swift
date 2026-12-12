@@ -764,6 +764,28 @@ final class AppViewModel: ObservableObject {
         }
     }
 
+    func addKeyMacroBinding(from keyCode: UInt16, macroID: UUID?) {
+        guard let macroID else { return }
+        mutateActiveProfile { profile in
+            profile.keyMacroBindings.removeAll { $0.fromKeyCode == keyCode }
+            profile.keyMacroBindings.append(
+                KeyMacroBinding(fromKeyCode: keyCode, macroID: macroID)
+            )
+        }
+    }
+
+    func removeKeyMacroBinding(id: UUID) {
+        mutateActiveProfile { $0.keyMacroBindings.removeAll { $0.id == id } }
+    }
+
+    func setKeyMacroBindingEnabled(id: UUID, enabled: Bool) {
+        mutateActiveProfile { profile in
+            if let index = profile.keyMacroBindings.firstIndex(where: { $0.id == id }) {
+                profile.keyMacroBindings[index].isEnabled = enabled
+            }
+        }
+    }
+
     func addKeyRemap(from: UInt16, to: UInt16) {
         guard from != to else { return }
         mutateActiveProfile { profile in
@@ -955,6 +977,34 @@ final class AppViewModel: ObservableObject {
         settings.macros.append(macro)
     }
 
+    func addMacroStep(macroID: UUID, step: MacroStep) {
+        guard let index = settings.macros.firstIndex(where: { $0.id == macroID }) else { return }
+        settings.macros[index].steps.append(step)
+    }
+
+    func updateMacroStep(macroID: UUID, stepID: UUID, _ edit: (inout MacroStep) -> Void) {
+        guard let macroIndex = settings.macros.firstIndex(where: { $0.id == macroID }),
+              let stepIndex = settings.macros[macroIndex].steps.firstIndex(where: { $0.id == stepID }) else {
+            return
+        }
+        edit(&settings.macros[macroIndex].steps[stepIndex])
+    }
+
+    func removeMacroStep(macroID: UUID, stepID: UUID) {
+        guard let macroIndex = settings.macros.firstIndex(where: { $0.id == macroID }) else { return }
+        settings.macros[macroIndex].steps.removeAll { $0.id == stepID }
+    }
+
+    func moveMacroStep(macroID: UUID, stepID: UUID, offset: Int) {
+        guard let macroIndex = settings.macros.firstIndex(where: { $0.id == macroID }),
+              let stepIndex = settings.macros[macroIndex].steps.firstIndex(where: { $0.id == stepID }) else {
+            return
+        }
+        let target = stepIndex + offset
+        guard settings.macros[macroIndex].steps.indices.contains(target) else { return }
+        settings.macros[macroIndex].steps.swapAt(stepIndex, target)
+    }
+
     func testRunMacro(_ macro: MacroDefinition) {
         ProfileSwitchBanner.show(text: tr("macro.testCountdown"), duration: 2.2)
         DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
@@ -964,6 +1014,9 @@ final class AppViewModel: ObservableObject {
 
     func deleteMacro(id: UUID) {
         settings.macros.removeAll { $0.id == id }
+        for i in settings.profiles.indices {
+            settings.profiles[i].keyMacroBindings.removeAll { $0.macroID == id }
+        }
         for i in settings.profiles.indices {
             if settings.profiles[i].sideButtonBack.macroID == id {
                 settings.profiles[i].sideButtonBack = MouseButtonBinding(action: .nativeSwipeBack)
@@ -1024,6 +1077,7 @@ final class AppViewModel: ObservableObject {
             swapCommandOption: profile.swapCommandOption,
             capsLockToEscape: profile.capsLockToEscape,
             keyRemaps: profile.keyRemaps,
+            keyMacroBindings: profile.keyMacroBindings,
             rgb: profile.rgb
         )
         settings.profiles.append(copy)
@@ -1097,6 +1151,7 @@ final class AppViewModel: ObservableObject {
                 swapCommandOption: imported.swapCommandOption,
                 capsLockToEscape: imported.capsLockToEscape,
                 keyRemaps: imported.keyRemaps,
+                keyMacroBindings: imported.keyMacroBindings,
                 rgb: imported.rgb
             )
             settings.profiles.append(renamed)

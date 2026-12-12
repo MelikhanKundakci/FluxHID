@@ -417,4 +417,35 @@ final class InputInterceptorTests: XCTestCase {
         XCTAssertNil(interceptor.handleOtherMouseEventForTesting(type: .otherMouseDown, event: phantom))
     }
 
+    func testKeyMacroBindingRunsOnKeyDownOnly() {
+        let macro = MacroDefinition(name: "Test", steps: [.text("x")])
+        var profile = DeviceProfile()
+        profile.keyMacroBindings = [
+            KeyMacroBinding(fromKeyCode: 115, macroID: macro.id) // Home
+        ]
+        let snapshot = InputDecisionEngine.Snapshot(
+            profile: profile,
+            macrosByID: [macro.id: macro],
+            isCapturingMouseButton: false
+        )
+        let down = keyboardEvent(keyCode: 115)
+        let (downEffects, downDecision) = InputDecisionEngine.decide(
+            type: .keyDown,
+            event: down,
+            snapshot: snapshot,
+            chatter: KeyChatterFilter()
+        )
+        XCTAssertTrue(downEffects.contains(.runMacro(macro)))
+        if case .swallow = downDecision {} else { XCTFail("Key macro must swallow the key") }
+
+        let up = keyboardEvent(keyCode: 115, keyDown: false)
+        let (upEffects, _) = InputDecisionEngine.decide(
+            type: .keyUp,
+            event: up,
+            snapshot: snapshot,
+            chatter: KeyChatterFilter()
+        )
+        XCTAssertFalse(upEffects.contains(.runMacro(macro)))
+    }
+
 }

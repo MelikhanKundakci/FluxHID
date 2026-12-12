@@ -12,6 +12,7 @@ private enum KeyboardSubTab: String, CaseIterable, Identifiable {
 private enum KeyCaptureTarget {
     case from
     case to
+    case macroKey
 }
 
 struct KeyboardView: View {
@@ -21,10 +22,18 @@ struct KeyboardView: View {
     @State private var selectedSleepMinutes: Int = 15
     @State private var remapFromKey: UInt16 = 57 // Caps Lock
     @State private var remapToKey: UInt16 = 53   // Escape
+    @State private var newKeyMacroKey: UInt16 = 115 // Home
+    @State private var newKeyMacroMacroID: UUID?
     @State private var capturingTarget: KeyCaptureTarget?
     @State private var keyCaptureMonitor: Any?
     @State private var newMacroName: String = ""
     @State private var newMacroText: String = ""
+    @State private var newStepKind: MacroStepKind = .text
+    @State private var newStepText: String = ""
+    @State private var newStepDelayMs: Int = 120
+    @State private var newStepButton: UInt16 = 0
+    @State private var recordingMacroKeyFor: UUID?
+    @State private var macroKeyMonitor: Any?
 
     private var selectedKeyboard: PeripheralState? {
         if let selectedKeyboardID, let found = viewModel.keyboards.first(where: { $0.id == selectedKeyboardID }) {
@@ -58,6 +67,7 @@ struct KeyboardView: View {
         .navigationTitle(viewModel.tr("tab.keyboard"))
         .onDisappear {
             stopKeyCapture()
+            stopMacroKeyRecording()
         }
     }
 
@@ -66,10 +76,10 @@ struct KeyboardView: View {
         capturingTarget = target
         keyCaptureMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .flagsChanged]) { event in
             let code = event.keyCode
-            if target == .from {
-                remapFromKey = code
-            } else {
-                remapToKey = code
+            switch target {
+            case .from: remapFromKey = code
+            case .to: remapToKey = code
+            case .macroKey: newKeyMacroKey = code
             }
             stopKeyCapture()
             return nil
@@ -418,6 +428,129 @@ struct KeyboardView: View {
                     }
                 }
             }
+
+            FluxCard(
+                title: viewModel.tr("kb.keyMacroSection"),
+                symbol: "keyboard.badge.ellipsis"
+            ) {
+                Text(viewModel.tr("kb.keyMacroHint"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                HStack(alignment: .bottom, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(viewModel.tr("kb.fromKey"))
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                        HStack(spacing: 6) {
+                            Picker("", selection: $newKeyMacroKey) {
+                                ForEach(keyCodeOptions(including: newKeyMacroKey), id: \.code) { item in
+                                    Text(item.name).tag(item.code)
+                                }
+                            }
+                            .labelsHidden()
+                            .pickerStyle(.menu)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+
+                            Button {
+                                if capturingTarget == .macroKey {
+                                    stopKeyCapture()
+                                } else {
+                                    startKeyCapture(for: .macroKey)
+                                }
+                            } label: {
+                                if capturingTarget == .macroKey {
+                                    Text(viewModel.tr("kb.pressAnyKey"))
+                                } else {
+                                    Image(systemName: "record.circle")
+                                }
+                            }
+                            .buttonStyle(.bordered)
+                            .tint(capturingTarget == .macroKey ? .orange : .secondary)
+                            .controlSize(.small)
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+
+                    Image(systemName: "arrow.right")
+                        .foregroundStyle(.secondary)
+                        .padding(.bottom, 6)
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(viewModel.tr("kb.macro"))
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                        Picker("", selection: $newKeyMacroMacroID) {
+                            Text(viewModel.tr("kb.chooseMacro")).tag(UUID?.none)
+                            ForEach(viewModel.settings.macros) { macro in
+                                Text(macro.name).tag(Optional(macro.id))
+                            }
+                        }
+                        .labelsHidden()
+                        .pickerStyle(.menu)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .frame(maxWidth: .infinity)
+
+                    Button {
+                        viewModel.addKeyMacroBinding(from: newKeyMacroKey, macroID: newKeyMacroMacroID)
+                    } label: {
+                        Label(viewModel.tr("kb.addKeyMacro"), systemImage: "plus.circle.fill")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.regular)
+                    .disabled(newKeyMacroMacroID == nil)
+                    .padding(.bottom, 1)
+                }
+
+                if viewModel.activeProfile.keyMacroBindings.isEmpty {
+                    Text(viewModel.tr("kb.keyMacroEmpty"))
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .padding(.vertical, 4)
+                } else {
+                    VStack(spacing: 8) {
+                        ForEach(viewModel.activeProfile.keyMacroBindings) { binding in
+                            HStack(spacing: 10) {
+                                Toggle("", isOn: Binding(
+                                    get: { binding.isEnabled },
+                                    set: { viewModel.setKeyMacroBindingEnabled(id: binding.id, enabled: $0) }
+                                ))
+                                .labelsHidden()
+                                .toggleStyle(.switch)
+                                .controlSize(.small)
+
+                                Text(KeyChatterFilter.keyName(for: binding.fromKeyCode))
+                                    .font(.callout.monospaced().weight(.medium))
+                                Image(systemName: "arrow.right")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                Text(
+                                    viewModel.settings.macros.first(where: { $0.id == binding.macroID })?.name
+                                        ?? viewModel.tr("kb.deletedMacro")
+                                )
+                                .font(.callout.weight(.medium))
+                                .foregroundStyle(binding.isEnabled ? .primary : .secondary)
+
+                                Spacer()
+
+                                Button(role: .destructive) {
+                                    viewModel.removeKeyMacroBinding(id: binding.id)
+                                } label: {
+                                    Label(viewModel.tr("kb.delete"), systemImage: "trash")
+                                }
+                                .buttonStyle(.bordered)
+                                .tint(.red)
+                                .controlSize(.small)
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 8))
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -446,44 +579,273 @@ struct KeyboardView: View {
                 .disabled(newMacroName.trimmingCharacters(in: .whitespaces).isEmpty)
             }
 
-            if !viewModel.settings.macros.isEmpty {
-                VStack(spacing: 8) {
-                    ForEach(viewModel.settings.macros) { macro in
-                        HStack {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(macro.name)
-                                    .font(.headline)
-                                Text(macro.steps.map { step in
-                                    switch step.kind {
-                                    case .text: return "\"\(step.text)\""
-                                    case .keyTap: return KeyChatterFilter.keyName(for: step.keyCode)
-                                    case .delayMs: return "\(step.delayMs)ms"
-                                    }
-                                }.joined(separator: " → "))
+            if viewModel.settings.macros.isEmpty {
+                Text(viewModel.tr("kb.macroEmpty"))
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+
+            ForEach(viewModel.settings.macros) { macro in
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(macro.name)
+                                .font(.headline)
+                            Text(macroSummary(macro))
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            Button(viewModel.tr("kb.testMacro")) {
-                                viewModel.testRunMacro(macro)
-                            }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
-
-                            Button {
-                                viewModel.deleteMacro(id: macro.id)
-                            } label: {
-                                Label(viewModel.tr("kb.delete"), systemImage: "trash")
-                            }
-                            .buttonStyle(.bordered)
-                            .tint(.red)
-                            .controlSize(.small)
+                                .lineLimit(2)
                         }
-                        .padding(10)
-                        .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 8))
+                        Spacer()
+                        Button(viewModel.tr("kb.testMacro")) {
+                            viewModel.testRunMacro(macro)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+
+                        Button {
+                            viewModel.deleteMacro(id: macro.id)
+                        } label: {
+                            Label(viewModel.tr("kb.delete"), systemImage: "trash")
+                        }
+                        .buttonStyle(.bordered)
+                        .tint(.red)
+                        .controlSize(.small)
+                    }
+
+                    if macro.steps.isEmpty {
+                        Text(viewModel.tr("kb.macroStepEmpty"))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+
+                    ForEach(Array(macro.steps.enumerated()), id: \.element.id) { index, step in
+                        HStack(spacing: 8) {
+                            Image(systemName: stepIcon(step.kind))
+                                .foregroundStyle(.secondary)
+                                .frame(width: 18)
+                            stepEditor(step, macro: macro)
+                            Spacer()
+                            Button {
+                                viewModel.moveMacroStep(macroID: macro.id, stepID: step.id, offset: -1)
+                            } label: {
+                                Image(systemName: "chevron.up")
+                            }
+                            .buttonStyle(.borderless)
+                            .disabled(index == 0)
+                            Button {
+                                viewModel.moveMacroStep(macroID: macro.id, stepID: step.id, offset: 1)
+                            } label: {
+                                Image(systemName: "chevron.down")
+                            }
+                            .buttonStyle(.borderless)
+                            .disabled(index == macro.steps.count - 1)
+                            Button {
+                                viewModel.removeMacroStep(macroID: macro.id, stepID: step.id)
+                            } label: {
+                                Image(systemName: "trash")
+                            }
+                            .buttonStyle(.borderless)
+                            .tint(.red)
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 6)
+                        .background(.quaternary.opacity(0.3), in: RoundedRectangle(cornerRadius: 6))
+                    }
+
+                    HStack(spacing: 8) {
+                        Picker("", selection: $newStepKind) {
+                            ForEach(MacroStepKind.allCases, id: \.self) { kind in
+                                Text(kind.displayName(in: viewModel.settings.language)).tag(kind)
+                            }
+                        }
+                        .labelsHidden()
+                        .frame(width: 130)
+
+                        switch newStepKind {
+                        case .text:
+                            TextField(viewModel.tr("kb.macroText"), text: $newStepText)
+                                .textFieldStyle(.roundedBorder)
+                        case .delayMs:
+                            Stepper(value: $newStepDelayMs, in: 10...10000, step: 10) {
+                                Text("\(newStepDelayMs) ms")
+                                    .monospacedDigit()
+                                    .frame(width: 80, alignment: .leading)
+                            }
+                        case .mouseClick:
+                            Picker("", selection: $newStepButton) {
+                                Text(viewModel.tr("kb.mouseLeft")).tag(UInt16(0))
+                                Text(viewModel.tr("kb.mouseRight")).tag(UInt16(1))
+                                Text(viewModel.tr("kb.mouseMiddle")).tag(UInt16(2))
+                            }
+                            .labelsHidden()
+                            .frame(maxWidth: 180)
+                        case .keyTap:
+                            Button(recordingMacroKeyFor == macro.id
+                                ? viewModel.tr("kb.pressAnyKey")
+                                : viewModel.tr("kb.recordKey")) {
+                                if recordingMacroKeyFor == macro.id {
+                                    stopMacroKeyRecording()
+                                } else {
+                                    startMacroKeyRecording(for: macro.id)
+                                }
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            .tint(recordingMacroKeyFor == macro.id ? .orange : .secondary)
+                        }
+
+                        Spacer()
+
+                        Button {
+                            addStep(to: macro)
+                        } label: {
+                            Label(viewModel.tr("kb.addStep"), systemImage: "plus.circle.fill")
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                        .disabled(newStepKind == .text && newStepText.isEmpty)
                     }
                 }
+                .padding(10)
+                .background(.quaternary.opacity(0.18), in: RoundedRectangle(cornerRadius: 10))
             }
         }
+    }
+
+    @ViewBuilder
+    private func stepEditor(_ step: MacroStep, macro: MacroDefinition) -> some View {
+        switch step.kind {
+        case .text:
+            TextField(
+                viewModel.tr("kb.macroText"),
+                text: Binding(
+                    get: { step.text },
+                    set: { value in
+                        viewModel.updateMacroStep(macroID: macro.id, stepID: step.id) { $0.text = value }
+                    }
+                )
+            )
+            .textFieldStyle(.roundedBorder)
+        case .delayMs:
+            Stepper(
+                value: Binding(
+                    get: { step.delayMs },
+                    set: { value in
+                        viewModel.updateMacroStep(macroID: macro.id, stepID: step.id) {
+                            $0.delayMs = min(10000, max(1, value))
+                        }
+                    }
+                ),
+                in: 10...10000,
+                step: 10
+            ) {
+                Text("\(step.delayMs) ms")
+                    .monospacedDigit()
+                    .frame(width: 80, alignment: .leading)
+            }
+        case .keyTap:
+            Text(shortcutDisplay(step))
+                .font(.callout.monospaced())
+        case .mouseClick:
+            Text(mouseButtonName(step.keyCode))
+                .font(.callout)
+        }
+    }
+
+    private func addStep(to macro: MacroDefinition) {
+        switch newStepKind {
+        case .text:
+            let trimmed = newStepText.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return }
+            viewModel.addMacroStep(macroID: macro.id, step: .text(newStepText))
+            newStepText = ""
+        case .delayMs:
+            viewModel.addMacroStep(macroID: macro.id, step: .delayMs(newStepDelayMs))
+        case .mouseClick:
+            viewModel.addMacroStep(macroID: macro.id, step: .mouseClick(button: newStepButton))
+        case .keyTap:
+            if recordingMacroKeyFor == macro.id {
+                stopMacroKeyRecording()
+            } else {
+                startMacroKeyRecording(for: macro.id)
+            }
+        }
+    }
+
+    private func startMacroKeyRecording(for macroID: UUID) {
+        stopMacroKeyRecording()
+        recordingMacroKeyFor = macroID
+        macroKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown]) { event in
+            if event.keyCode == 53 { // Escape cancels
+                stopMacroKeyRecording()
+                return nil
+            }
+            let flags = macroEventFlags(from: event.modifierFlags)
+            viewModel.addMacroStep(
+                macroID: macroID,
+                step: .keyTap(keyCode: event.keyCode, modifiers: flags.rawValue)
+            )
+            stopMacroKeyRecording()
+            return nil
+        }
+    }
+
+    private func stopMacroKeyRecording() {
+        if let monitor = macroKeyMonitor {
+            NSEvent.removeMonitor(monitor)
+        }
+        macroKeyMonitor = nil
+        recordingMacroKeyFor = nil
+    }
+
+    private func macroEventFlags(from modifiers: NSEvent.ModifierFlags) -> CGEventFlags {
+        var flags: CGEventFlags = []
+        if modifiers.contains(.command) { flags.insert(.maskCommand) }
+        if modifiers.contains(.option) { flags.insert(.maskAlternate) }
+        if modifiers.contains(.control) { flags.insert(.maskControl) }
+        if modifiers.contains(.shift) { flags.insert(.maskShift) }
+        if modifiers.contains(.function) { flags.insert(.maskSecondaryFn) }
+        return flags
+    }
+
+    private func macroSummary(_ macro: MacroDefinition) -> String {
+        guard !macro.steps.isEmpty else { return viewModel.tr("kb.macroStepEmpty") }
+        return macro.steps.map { step in
+            switch step.kind {
+            case .text: return "\"\(step.text)\""
+            case .keyTap: return shortcutDisplay(step)
+            case .mouseClick: return mouseButtonName(step.keyCode)
+            case .delayMs: return "\(step.delayMs) ms"
+            }
+        }.joined(separator: " → ")
+    }
+
+    private func stepIcon(_ kind: MacroStepKind) -> String {
+        switch kind {
+        case .text: return "text.cursor"
+        case .keyTap: return "keyboard"
+        case .mouseClick: return "computermouse"
+        case .delayMs: return "timer"
+        }
+    }
+
+    private func mouseButtonName(_ raw: UInt16) -> String {
+        switch raw {
+        case 0: return viewModel.tr("kb.mouseLeft")
+        case 1: return viewModel.tr("kb.mouseRight")
+        case 2: return viewModel.tr("kb.mouseMiddle")
+        default: return viewModel.tr("kb.mouseButtonN", Int(raw))
+        }
+    }
+
+    private func shortcutDisplay(_ step: MacroStep) -> String {
+        var text = ""
+        let flags = CGEventFlags(rawValue: step.modifiersRaw)
+        if flags.contains(.maskControl) { text += "⌃" }
+        if flags.contains(.maskAlternate) { text += "⌥" }
+        if flags.contains(.maskShift) { text += "⇧" }
+        if flags.contains(.maskCommand) { text += "⌘" }
+        return text + KeyChatterFilter.keyName(for: step.keyCode)
     }
 }
