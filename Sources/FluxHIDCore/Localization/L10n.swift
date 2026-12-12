@@ -306,6 +306,7 @@ public enum L10n {
         "kb.addDelayStep": "+ Delay",
         "macro.testCountdown": "Switch to the target app — running macro in 2 s…",
         "kb.macroRunHint": "Run a macro by assigning it to a mouse button (Mouse → Mouse Button Assignments) or to a keyboard key (Hardware & Remaps → Key → Macro). Test Run waits 2 seconds so you can switch to the target app.",
+        "kb.macroSwapHint": "Cmd/Opt swap is active. Recorded key steps store the swapped modifiers literally; macro output is not rewritten by the swap or by key remaps.",
         "kb.testMacro": "Test Run",
         "kb.delete": "Delete",
 
@@ -699,6 +700,7 @@ public enum L10n {
         "kb.addDelayStep": "+ Pause",
         "macro.testCountdown": "In die Ziel-App wechseln — Makro läuft in 2 s…",
         "kb.macroRunHint": "Führe ein Makro aus, indem du es einer Maustaste (Maus → Maustasten-Belegung) oder einer Tastaturtaste (Hardware & Remaps → Taste → Makro) zuweist. Testlauf wartet 2 Sekunden, damit du in die Ziel-App wechseln kannst.",
+        "kb.macroSwapHint": "Cmd/Opt-Tausch ist aktiv. Aufgenommene Tastenschritte speichern die getauschten Modifier wörtlich; Makro-Ausgaben werden nicht durch den Tausch oder Key-Remaps umgeschrieben.",
         "kb.testMacro": "Testlauf",
         "kb.delete": "Löschen",
 

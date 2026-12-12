@@ -300,34 +300,26 @@ struct KeyboardView: View {
                         Text(viewModel.tr("kb.fromKey"))
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(.secondary)
-                        HStack(spacing: 6) {
-                            Picker("", selection: $remapFromKey) {
-                                ForEach(keyCodeOptions(including: remapFromKey), id: \.code) { item in
-                                    Text(item.name).tag(item.code)
-                                }
+                        Button {
+                            if capturingTarget == .from {
+                                stopKeyCapture()
+                            } else {
+                                startKeyCapture(for: .from)
                             }
-                            .labelsHidden()
-                            .pickerStyle(.menu)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-
-                            Button {
-                                if capturingTarget == .from {
-                                    stopKeyCapture()
-                                } else {
-                                    startKeyCapture(for: .from)
-                                }
-                            } label: {
-                                if capturingTarget == .from {
-                                    Text(viewModel.tr("kb.pressAnyKey"))
-                                } else {
-                                    Image(systemName: "record.circle")
-                                }
+                        } label: {
+                            HStack {
+                                Text(capturingTarget == .from
+                                    ? viewModel.tr("kb.pressAnyKey")
+                                    : KeyChatterFilter.keyName(for: remapFromKey))
+                                Spacer()
+                                Image(systemName: "record.circle")
                             }
-                            .help(viewModel.tr("kb.recordKey"))
-                            .buttonStyle(.bordered)
-                            .tint(capturingTarget == .from ? .orange : .secondary)
-                            .controlSize(.small)
+                            .frame(maxWidth: .infinity)
                         }
+                        .help(viewModel.tr("kb.recordKey"))
+                        .buttonStyle(.bordered)
+                        .tint(capturingTarget == .from ? .orange : .secondary)
+                        .controlSize(.small)
                     }
                     .frame(maxWidth: .infinity)
 
@@ -443,33 +435,25 @@ struct KeyboardView: View {
                         Text(viewModel.tr("kb.fromKey"))
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(.secondary)
-                        HStack(spacing: 6) {
-                            Picker("", selection: $newKeyMacroKey) {
-                                ForEach(keyCodeOptions(including: newKeyMacroKey), id: \.code) { item in
-                                    Text(item.name).tag(item.code)
-                                }
+                        Button {
+                            if capturingTarget == .macroKey {
+                                stopKeyCapture()
+                            } else {
+                                startKeyCapture(for: .macroKey)
                             }
-                            .labelsHidden()
-                            .pickerStyle(.menu)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-
-                            Button {
-                                if capturingTarget == .macroKey {
-                                    stopKeyCapture()
-                                } else {
-                                    startKeyCapture(for: .macroKey)
-                                }
-                            } label: {
-                                if capturingTarget == .macroKey {
-                                    Text(viewModel.tr("kb.pressAnyKey"))
-                                } else {
-                                    Image(systemName: "record.circle")
-                                }
+                        } label: {
+                            HStack {
+                                Text(capturingTarget == .macroKey
+                                    ? viewModel.tr("kb.pressAnyKey")
+                                    : KeyChatterFilter.keyName(for: newKeyMacroKey))
+                                Spacer()
+                                Image(systemName: "record.circle")
                             }
-                            .buttonStyle(.bordered)
-                            .tint(capturingTarget == .macroKey ? .orange : .secondary)
-                            .controlSize(.small)
+                            .frame(maxWidth: .infinity)
                         }
+                        .buttonStyle(.bordered)
+                        .tint(capturingTarget == .macroKey ? .orange : .secondary)
+                        .controlSize(.small)
                     }
                     .frame(maxWidth: .infinity)
 
@@ -562,6 +546,13 @@ struct KeyboardView: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
+
+            if viewModel.activeProfile.swapCommandOption {
+                Text(viewModel.tr("kb.macroSwapHint"))
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
 
             HStack(spacing: 8) {
                 TextField(viewModel.tr("kb.macroName"), text: $newMacroName)
