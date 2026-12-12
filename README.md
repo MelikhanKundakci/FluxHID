@@ -108,10 +108,12 @@ Feature-gated through the device's own feature table (`0x0001`):
 
 ```bash
 brew tap melikhankundakci/tap
+brew trust --cask melikhankundakci/tap/fluxhid   # third-party tap trust (once)
 brew install --cask melikhankundakci/tap/fluxhid
 ```
 
-Update with `brew upgrade --cask fluxhid`. The cask downloads the universal ZIP from GitHub Releases and is bumped automatically for every stable release.
+Homebrew asks you to trust non-official taps before installing. Update with
+`brew upgrade --cask fluxhid`. The cask downloads the universal ZIP from GitHub Releases and is bumped automatically for every stable release.
 
 ### GitHub Releases
 

@@ -17,7 +17,7 @@ cask "fluxhid" do
 
   url "https://github.com/MelikhanKundakci/FluxHID/releases/download/v#{version}/FluxHID-#{version}-macOS-Universal.zip"
   name "FluxHID"
-  desc "Native macOS control utility for HID peripherals"
+  desc "Native macOS control center for Corsair and Logitech peripherals"
   homepage "https://github.com/MelikhanKundakci/FluxHID"
 
   livecheck do
@@ -25,7 +25,7 @@ cask "fluxhid" do
     strategy :github_latest
   end
 
-  depends_on macos: ">= :sonoma"
+  depends_on macos: :sonoma
 
   app "FluxHID.app"
 
