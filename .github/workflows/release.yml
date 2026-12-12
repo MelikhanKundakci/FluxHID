@@ -68,7 +68,8 @@ jobs:
           echo "Signing identity: ${SIGN_IDENTITY}"
 
       - name: Run unit tests
-        run: swift test
+        # Serial: CGEventTap/AppKit tests share the main run loop.
+        run: swift test --no-parallel
 
       - name: Build universal app, ZIP & DMG
         env:
