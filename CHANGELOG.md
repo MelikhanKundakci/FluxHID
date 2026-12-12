@@ -1,6 +1,12 @@
 # Changelog
 
-## Unreleased
+## v1.0.8 (2026-12-12)
+
+A large feature release: native Logitech HID++ 2.0 support, per-device
+bindings and DPI, a real macro editor with keyboard-key triggers, a
+searchable macOS action catalog, and stability fixes for startup, phantom
+button reports and quit behavior.
+
 
 ### Multi-device UX
 - Menu-bar DPI quick select has a device picker when several DPI-capable
@@ -27,8 +33,6 @@
 - Start the event tap before opening any HID interface and keep it alive
   (guarded) until the hardware-mode restore finishes on quit. Phantom
   button reports from mode switches no longer reach the frontmost app.
-- Clamp phantom bursts: more than two presses of the same mouse button
-  within 1.2 s block that button for 2 s (standard and vendor buttons).
 - Suppress mouse buttons around Bragi mode switches (software/hardware)
   and migrate legacy profile-wide extra buttons to the first mouse only.
 - Phantom reports are validated against the physical HID button state of
@@ -37,9 +41,8 @@
   always pass. No rate limit is applied anymore.
 
 - Ignore side/middle mouse button events for 2 s after the tap starts and
-  1.5 s after a device is re-added. Phantom reports from re-enumerating
-  devices no longer navigate the frontmost app; swallowed events are
-  logged in the diagnostics event log.
+  1.5 s after a device is re-added, so re-enumerating devices cannot
+  navigate the frontmost app during startup.
 - New assignable actions: Show Desktop, Launchpad, Spotlight, screenshots
   (area/screen/options), Lock Screen, volume up/down, next/previous
   track, brightness up/down, close window, quit app, fullscreen, window
