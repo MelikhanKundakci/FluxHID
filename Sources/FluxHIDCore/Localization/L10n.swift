@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Melikhan Kundakci
+// SPDX-License-Identifier: MPL-2.0
+//
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 import Foundation
 
 /// Supported UI language selection.
@@ -119,7 +126,9 @@ public enum L10n {
         "about.links": "Links",
         "about.source": "Source code",
         "about.releases": "Releases",
-        "about.license": "License (MIT)",
+        "about.license": "License (MPL-2.0)",
+        "about.notice": "Notice",
+        "about.licenseLine": "Licensed under the Mozilla Public License 2.0. Copyright © 2026 Melikhan Kundakci.",
         "about.credits": "Credits",
         "about.creditsText": "Built with SwiftUI, IOKit and public protocol documentation. HID++ behaviour was cross-checked against open-source implementations and public specifications; no third-party code is included.",
         "about.disclaimer": "Corsair and Logitech are trademarks of their respective owners. FluxHID is an independent project and is not affiliated with or endorsed by them.",
@@ -520,7 +529,9 @@ public enum L10n {
         "about.links": "Links",
         "about.source": "Quellcode",
         "about.releases": "Releases",
-        "about.license": "Lizenz (MIT)",
+        "about.license": "Lizenz (MPL-2.0)",
+        "about.notice": "Lizenzhinweise",
+        "about.licenseLine": "Lizenziert unter der Mozilla Public License 2.0. Copyright © 2026 Melikhan Kundakci.",
         "about.credits": "Danksagung",
         "about.creditsText": "Umgesetzt mit SwiftUI, IOKit und öffentlicher Protokolldokumentation. Das HID++-Verhalten wurde mit Open-Source-Implementierungen und öffentlichen Spezifikationen abgeglichen; es ist kein Fremdcode enthalten.",
         "about.disclaimer": "Corsair und Logitech sind Marken der jeweiligen Inhaber. FluxHID ist ein unabhängiges Projekt und steht in keiner Verbindung zu ihnen.",

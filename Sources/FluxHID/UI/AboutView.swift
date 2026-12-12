@@ -1,3 +1,10 @@
+// Copyright (c) 2026 Melikhan Kundakci
+// SPDX-License-Identifier: MPL-2.0
+//
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 import AppKit
 import FluxHIDCore
 import SwiftUI
@@ -30,6 +37,9 @@ struct AboutView: View {
                         .font(.title2.weight(.semibold))
                     Text(viewModel.tr("about.tagline"))
                         .foregroundStyle(.secondary)
+                    Text("© 2026 Melikhan Kundakci")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                     HStack(spacing: 6) {
                         Text(viewModel.tr("about.version"))
                             .foregroundStyle(.secondary)
@@ -55,6 +65,7 @@ struct AboutView: View {
                 linkButton(viewModel.tr("about.source"), systemImage: "chevron.left.forwardslash.chevron.right", url: repositoryURL)
                 linkButton(viewModel.tr("about.releases"), systemImage: "shippingbox", url: repositoryURL.appendingPathComponent("releases"))
                 linkButton(viewModel.tr("about.license"), systemImage: "doc.text", url: repositoryURL.appendingPathComponent("blob/main/LICENSE"))
+                linkButton(viewModel.tr("about.notice"), systemImage: "doc.plaintext", url: repositoryURL.appendingPathComponent("blob/main/NOTICE"))
             }
         }
     }
@@ -63,6 +74,10 @@ struct AboutView: View {
         FluxCard(title: viewModel.tr("about.credits"), symbol: "heart.fill") {
             Text(viewModel.tr("about.creditsText"))
                 .font(.callout)
+                .fixedSize(horizontal: false, vertical: true)
+            Text(viewModel.tr("about.licenseLine"))
+                .font(.caption)
+                .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             Text(viewModel.tr("about.disclaimer"))
                 .font(.caption)

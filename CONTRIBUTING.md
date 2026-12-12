@@ -16,10 +16,11 @@ swift test
 
 See [docs/ADDING_A_DRIVER.md](docs/ADDING_A_DRIVER.md) for a step-by-step guide on adding new USB Product IDs or implementing a new `PeripheralDriver` plugin.
 
-## Clean-Room & Contributor Licensing (MIT)
+## Clean-Room & Contributor Licensing (MPL-2.0)
 
-- All contributions must be original clean-room code (do not copy code from GPL-licensed projects).
-- By submitting a Pull Request to this repository, you agree that your contribution is licensed under the project's [MIT License](LICENSE), allowing FluxHID and its maintainers to distribute, modify, and package the software freely (including in signed/notarized or commercial distributions) while keeping the open-source codebase available under MIT.
+- All contributions must be original clean-room code. Do not copy code from GPL, LGPL or other projects; public documentation and behavior references are fine.
+- By submitting a Pull Request, you agree that your contribution is licensed under the project's [Mozilla Public License 2.0](LICENSE), with the copyright/SPDX header preserved. Modified FluxHID source files stay available under the MPL-2.0 when distributed, while larger works may combine FluxHID with other code.
+- New first-party source files must carry the MPL-2.0 header used across the repository.
 
 ## Pull Request Checklist
 

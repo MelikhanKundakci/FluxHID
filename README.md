@@ -14,7 +14,7 @@
   <img src="https://img.shields.io/badge/macOS-14.0%2B-blue" alt="macOS 14.0+" />
   <img src="https://img.shields.io/badge/Arch-Universal%20(arm64%20%2B%20x86__64)-brightgreen" alt="Universal Binary" />
   <img src="https://img.shields.io/badge/Swift-6.0-orange" alt="Swift 6.0" />
-  <img src="https://img.shields.io/badge/License-MIT-lightgrey" alt="MIT License" />
+  <img src="https://img.shields.io/badge/License-MPL--2.0-blue" alt="MPL-2.0 License" />
 </p>
 
 <p align="center">
@@ -173,19 +173,30 @@ swift run fluxhid-probe             # one-shot device dump
 
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — serialization boundaries, driver seams, HID++/Bragi details, input engine and phantom-click validation.
 - [docs/ADDING_A_DRIVER.md](docs/ADDING_A_DRIVER.md) — add a vendor/device; feature-table-first HID++ reference.
-- [CONTRIBUTING.md](CONTRIBUTING.md) — clean-room and MIT contribution terms.
+- [CONTRIBUTING.md](CONTRIBUTING.md) — clean-room and MPL-2.0 contribution terms.
 - Found an unsupported device? Open a **Device Support** issue with the diagnostics dump.
 
 ## Roadmap
 
 - Razer vendor support (needs testers/hardware; fixtures first)
-- Logitech thumbwheel (`0x2150`) capture/scroll mapping
+- Thumbwheel rotation remapping (tap actions are already supported)
 - More languages (localization is registry-based and ready for new tables)
 - Notarized builds once there is a real user base
 - More device-specific quirks and Onboard profile editing
 
-## Credits, trademarks & license
+## License & Attribution
 
-- **Independent project.** FluxHID is not affiliated with, endorsed by, or sponsored by Corsair or Logitech. Product names are trademarks of their owners and are used only for compatibility identification.
+**FluxHID** is licensed under the **Mozilla Public License 2.0 (MPL-2.0)** — see the [LICENSE](LICENSE) and [NOTICE](NOTICE) files for details.
+
+- **Free to use & integrate:** You may use FluxHID in private, open-source, or commercial projects.
+- **File-level copyleft:** If you distribute modified FluxHID source files, those files must remain available under the MPL-2.0 with the original copyright notices intact. A larger work that combines FluxHID with other code does not have to be MPL-licensed.
+- **Attribution:** If you build a project or product based on FluxHID, please credit the original work in your documentation, release notes, or *About* section:
+
+> Powered by **FluxHID** — created by [Melikhan Kundakci](https://github.com/MelikhanKundakci) (licensed under MPL-2.0).
+
+Releases published before the license change remain under their original MIT license.
+
+## Credits & trademarks
+
+- **Independent project.** FluxHID is not affiliated with, endorsed by, or sponsored by Corsair, Logitech or Razer. Product names are trademarks of their owners and are used only for compatibility identification.
 - **Protocol references.** Behavior was cross-checked against public sources: ckb-next, OpenLinkHub, OpenRGB, Solaar, libratbag, Logitech's public HID++ material and OpenLogi's independent documentation. The Swift implementation is clean-room; no GPL vendor code was copied.
-- **License:** [MIT](LICENSE).

@@ -1,0 +1,19 @@
+FluxHID
+Copyright (c) 2026 Melikhan Kundakci
+
+This Source Code Form is subject to the terms of the Mozilla Public
+License, v. 2.0. If a copy of the MPL was not distributed with this
+file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+Original project: https://github.com/MelikhanKundakci/FluxHID
+
+Attribution is appreciated: if you build a project or product based on
+FluxHID, please credit Melikhan Kundakci as the original author. This
+request does not modify the terms of the MPL-2.0.
+
+Protocol behavior was cross-checked against public open-source
+implementations and documentation (ckb-next, OpenLinkHub, OpenRGB,
+Solaar, libratbag, Logitech public HID++ material). No third-party
+source code is included. Corsair, Logitech and Razer are trademarks of
+their respective owners; FluxHID is not affiliated with or endorsed by
+them.
