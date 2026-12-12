@@ -305,7 +305,8 @@ public final class FluxHIDManager: @unchecked Sendable {
     }
 
     private func trLog(_ key: String, _ args: CVarArg...) -> String {
-        L10n.tr(key, lang: _logLanguageBox.value, args)
+        let format = L10n.tr(key, lang: _logLanguageBox.value)
+        return String(format: format, arguments: args)
     }
     private var sleepObserver: NSObjectProtocol?
     private var wakeObserver: NSObjectProtocol?

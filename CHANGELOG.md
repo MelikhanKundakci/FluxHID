@@ -9,6 +9,9 @@
   repeated keyboard reconnects / RGB re-initialisation seen after a
   keyboard had been idle for a while, especially with co-located 2.4 GHz
   receivers. Polling resumes on user activity.
+- Fix manager log formatting: the variadic arguments were forwarded as one
+  array to `String(format:)`, producing Cocoa format errors in the unified
+  log for localized log lines.
 
 ## v1.0.10 (2026-12-12)
 
