@@ -3,12 +3,12 @@
 ## Unreleased
 
 ### Idle stability
-- Pause background HID polling while the Mac is idle: DPI sync (2 s),
-  SmartShift (2 s), keep-alive (15 s), Bragi probes (60 s) and Logitech
-  probes (60 s) no longer wake sleeping receivers. This prevents the
+- Reduce background HID traffic and pause it while the Mac is idle:
+  DPI sync is now 10 s (was 2 s), SmartShift 5 s (was 2 s), keep-alive
+  20 s (was 15 s), Bragi/Logitech probes 120 s (was 60 s). While idle,
+  all these timers stop and resume on user activity. This prevents the
   repeated keyboard reconnects / RGB re-initialisation seen after a
-  keyboard had been idle for a while, especially with co-located 2.4 GHz
-  receivers. Polling resumes on user activity.
+  keyboard had been idle, especially with co-located 2.4 GHz receivers.
 - Fix manager log formatting: the variadic arguments were forwarded as one
   array to `String(format:)`, producing Cocoa format errors in the unified
   log for localized log lines.

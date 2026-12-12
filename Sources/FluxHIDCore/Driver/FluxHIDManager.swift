@@ -1072,7 +1072,7 @@ public final class FluxHIDManager: @unchecked Sendable {
     private func startLogitechProbeTimer() {
         logitechProbeTimer?.cancel()
         let timer = DispatchSource.makeTimerSource(queue: logitechQueue)
-        timer.schedule(deadline: .now() + .seconds(2), repeating: .seconds(60))
+        timer.schedule(deadline: .now() + .seconds(2), repeating: .seconds(120))
         timer.setEventHandler { [weak self] in
             guard let self, self.secondsSinceUserInput() < 300 else { return }
             self.probeLogitechSessions()
@@ -1250,7 +1250,7 @@ public final class FluxHIDManager: @unchecked Sendable {
     private func startBragiKeepAliveTimer() {
         bragiKeepAliveTimer?.cancel()
         let timer = DispatchSource.makeTimerSource(queue: workQueue)
-        timer.schedule(deadline: .now() + .seconds(5), repeating: .seconds(15))
+        timer.schedule(deadline: .now() + .seconds(5), repeating: .seconds(20))
         timer.setEventHandler { [weak self] in
             guard let self, self.secondsSinceUserInput() < 180 else { return }
             self.channelsLock.lock()
@@ -1302,7 +1302,7 @@ public final class FluxHIDManager: @unchecked Sendable {
     private func startSmartShiftSyncTimer() {
         smartShiftSyncTimer?.cancel()
         let timer = DispatchSource.makeTimerSource(queue: logitechQueue)
-        timer.schedule(deadline: .now() + .seconds(2), repeating: .seconds(2))
+        timer.schedule(deadline: .now() + .seconds(5), repeating: .seconds(5))
         timer.setEventHandler { [weak self] in
             guard let self, self.secondsSinceUserInput() < 180 else { return }
             self.channelsLock.lock()
@@ -1355,7 +1355,7 @@ public final class FluxHIDManager: @unchecked Sendable {
     private func startMouseDPISyncTimer() {
         dpiSyncTimer?.cancel()
         let timer = DispatchSource.makeTimerSource(queue: workQueue)
-        timer.schedule(deadline: .now() + .seconds(2), repeating: .seconds(2))
+        timer.schedule(deadline: .now() + .seconds(10), repeating: .seconds(10))
         timer.setEventHandler { [weak self] in
             guard let self, self.secondsSinceUserInput() < 120 else { return }
             self.probeMouseDPIOnly(targetGroupKey: nil)
