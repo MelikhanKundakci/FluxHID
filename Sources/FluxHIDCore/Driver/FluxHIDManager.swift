@@ -294,6 +294,16 @@ public final class FluxHIDManager: @unchecked Sendable {
     // used for log strings is handed over through this lock-guarded box.
     private let _logLanguageBox = LanguageBox(.english)
 
+    /// Seconds since any user input. Background polls are paused while the
+    /// Mac is idle: they can wake sleeping Bragi devices and, with two
+    /// co-located 2.4 GHz receivers, provoke repeated keyboard reconnects.
+    private func secondsSinceUserInput() -> TimeInterval {
+        CGEventSource.secondsSinceLastEventType(
+            .combinedSessionState,
+            eventType: CGEventType(rawValue: ~0)!
+        )
+    }
+
     private func trLog(_ key: String, _ args: CVarArg...) -> String {
         L10n.tr(key, lang: _logLanguageBox.value, args)
     }
@@ -1050,8 +1060,9 @@ public final class FluxHIDManager: @unchecked Sendable {
         let timer = DispatchSource.makeTimerSource(queue: workQueue)
         timer.schedule(deadline: .now() + .seconds(intervalSeconds), repeating: .seconds(intervalSeconds))
         timer.setEventHandler { [weak self] in
-            self?.probeAllChannels(fullMetadata: false)
-            self?.scheduleMatchedDeviceReenumeration()
+            guard let self, self.secondsSinceUserInput() < 300 else { return }
+            self.probeAllChannels(fullMetadata: false)
+            self.scheduleMatchedDeviceReenumeration()
         }
         timer.resume()
         pollTimer = timer
@@ -1062,7 +1073,8 @@ public final class FluxHIDManager: @unchecked Sendable {
         let timer = DispatchSource.makeTimerSource(queue: logitechQueue)
         timer.schedule(deadline: .now() + .seconds(2), repeating: .seconds(60))
         timer.setEventHandler { [weak self] in
-            self?.probeLogitechSessions()
+            guard let self, self.secondsSinceUserInput() < 300 else { return }
+            self.probeLogitechSessions()
         }
         timer.resume()
         logitechProbeTimer = timer
@@ -1239,7 +1251,7 @@ public final class FluxHIDManager: @unchecked Sendable {
         let timer = DispatchSource.makeTimerSource(queue: workQueue)
         timer.schedule(deadline: .now() + .seconds(5), repeating: .seconds(15))
         timer.setEventHandler { [weak self] in
-            guard let self else { return }
+            guard let self, self.secondsSinceUserInput() < 180 else { return }
             self.channelsLock.lock()
             let ids = self.softwareModeDeviceIDs
             let devices = self.currentDevices
@@ -1291,7 +1303,7 @@ public final class FluxHIDManager: @unchecked Sendable {
         let timer = DispatchSource.makeTimerSource(queue: logitechQueue)
         timer.schedule(deadline: .now() + .seconds(2), repeating: .seconds(2))
         timer.setEventHandler { [weak self] in
-            guard let self else { return }
+            guard let self, self.secondsSinceUserInput() < 180 else { return }
             self.channelsLock.lock()
             let devices = self.currentDevices.filter {
                 $0.protocolKind == .hidpp && $0.capabilities.supportsSmartShift
@@ -1344,7 +1356,8 @@ public final class FluxHIDManager: @unchecked Sendable {
         let timer = DispatchSource.makeTimerSource(queue: workQueue)
         timer.schedule(deadline: .now() + .seconds(2), repeating: .seconds(2))
         timer.setEventHandler { [weak self] in
-            self?.probeMouseDPIOnly(targetGroupKey: nil)
+            guard let self, self.secondsSinceUserInput() < 120 else { return }
+            self.probeMouseDPIOnly(targetGroupKey: nil)
         }
         timer.resume()
         dpiSyncTimer = timer

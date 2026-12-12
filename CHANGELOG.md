@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Idle stability
+- Pause background HID polling while the Mac is idle: DPI sync (2 s),
+  SmartShift (2 s), keep-alive (15 s), Bragi probes (60 s) and Logitech
+  probes (60 s) no longer wake sleeping receivers. This prevents the
+  repeated keyboard reconnects / RGB re-initialisation seen after a
+  keyboard had been idle for a while, especially with co-located 2.4 GHz
+  receivers. Polling resumes on user activity.
+
 ## v1.0.10 (2026-12-12)
 
 License and attribution release. FluxHID is now licensed under the
