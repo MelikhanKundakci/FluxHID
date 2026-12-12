@@ -1,5 +1,13 @@
 # Changelog
 
+## v1.0.10 (2026-12-12)
+
+License and attribution release. FluxHID is now licensed under the
+Mozilla Public License 2.0 (MPL-2.0), with a NOTICE file, SPDX headers
+on all first-party Swift sources, tests, Package.swift and shell
+scripts, and license/notice links in the About tab. No functional
+changes.
+
 ## v1.0.9 (2026-12-12)
 
 Thumbwheel diversion for the MX Master 3S, a real macro step editor with
