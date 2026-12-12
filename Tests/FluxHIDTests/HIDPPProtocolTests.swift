@@ -299,5 +299,45 @@ final class HIDPPProtocolTests: XCTestCase {
         XCTAssertNil(HIDPPProtocol.extendedReportRateHz(fromDiscriminant: 9))
     }
 
+    // MARK: - Thumbwheel (0x2150)
+
+    func testThumbwheelInfoParsing() {
+        let message = HIDPPProtocol.Message(
+            deviceIndex: 1, featureIndex: 0x0A, functionID: 0, softwareID: 3,
+            parameters: [0x00, 0x48, 0x00, 0x90, 0x00, 0x0F, 0x00, 0x00]
+        )
+        let info = HIDPPProtocol.parseThumbwheelInfo(message)
+        XCTAssertEqual(info?.nativeResolution, 72)
+        XCTAssertEqual(info?.divertedResolution, 144)
+        XCTAssertEqual(info?.capabilities, 15)
+    }
+
+    func testThumbwheelStatusAndParameters() {
+        let status = HIDPPProtocol.parseThumbwheelStatus(
+            HIDPPProtocol.Message(
+                deviceIndex: 1, featureIndex: 0x0A, functionID: 1, softwareID: 3,
+                parameters: [1, 1]
+            )
+        )
+        XCTAssertEqual(status?.diverted, true)
+        XCTAssertEqual(status?.inverted, true)
+        XCTAssertEqual(
+            HIDPPProtocol.thumbwheelReportingParameters(diverted: true, inverted: false),
+            [1, 0, 0]
+        )
+    }
+
+    func testThumbwheelEventParsing() {
+        let message = HIDPPProtocol.Message(
+            deviceIndex: 1, featureIndex: 0x0A, functionID: 0, softwareID: 0,
+            parameters: [0xFF, 0xF6, 0x00, 0x10, 0x02, 0x0A]
+        )
+        let event = HIDPPProtocol.parseThumbwheelEvent(message)
+        XCTAssertEqual(event?.rotation, -10)
+        XCTAssertEqual(event?.touch, true)
+        XCTAssertEqual(event?.singleTap, true)
+        XCTAssertEqual(event?.rotationStatus, 2)
+    }
+
 }
 

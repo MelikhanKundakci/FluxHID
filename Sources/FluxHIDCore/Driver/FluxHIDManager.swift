@@ -227,6 +227,8 @@ public final class FluxHIDManager: @unchecked Sendable {
     /// Called shortly before a device mode switch (software/hardware); the
     /// firmware can emit phantom button reports around that transition.
     public var onSuppressMouseButtons: ((TimeInterval) -> Void)?
+    /// Fired when the diverted thumbwheel reports a single tap.
+    public var onThumbwheelTap: ((String) -> Void)?
 
     private var hidThread: Thread?
     private var runLoop: CFRunLoop?
@@ -267,6 +269,8 @@ public final class FluxHIDManager: @unchecked Sendable {
     private var softwareModeDeviceIDs: Set<String> = []
     private var bragiKeepAliveTimer: DispatchSourceTimer?
     private var smartShiftSyncTimer: DispatchSourceTimer?
+    private var thumbwheelDesired: [String: Bool] = [:]
+    private var thumbwheelApplied: [String: Bool] = [:]
     private var activeRGBConfig: RGBConfig = RGBConfig()
     private var rgbPhase: Double = 0.0
     private var isStarted = false
@@ -783,7 +787,20 @@ public final class FluxHIDManager: @unchecked Sendable {
         channelsLock.lock()
         softwareModeDeviceIDs.removeAll()
         let snapshot = currentDevices
+        let logitechDevices = snapshot.filter {
+            $0.protocolKind == .hidpp && $0.capabilities.supportsThumbwheel
+        }
+        let sessions = logitechSessions
+        thumbwheelApplied.removeAll()
         channelsLock.unlock()
+
+        if !logitechDevices.isEmpty {
+            logitechQueue.sync {
+                for device in logitechDevices {
+                    sessions[device.dongleKey]?.restoreThumbwheel(deviceIndex: device.childId)
+                }
+            }
+        }
 
         for device in snapshot where device.kind != .dongle && device.protocolKind == .bragi {
             guard let channel = channel(for: device.dongleKey) else { continue }
@@ -1092,14 +1109,67 @@ public final class FluxHIDManager: @unchecked Sendable {
     /// notifications with the new level; apply them without waiting for a
     /// probe, so the GUI tracks the hardware immediately.
     private func handleLogitechNotification(groupKey: String, message: HIDPPProtocol.Message) {
-        guard let session = logitechSession(for: groupKey),
-              let update = session.backlightUpdate(from: message) else { return }
+        guard let session = logitechSession(for: groupKey) else { return }
+
+        if let update = session.thumbwheelUpdate(from: message) {
+            if update.event.rotation != 0 {
+                postThumbwheelScroll(update.event.rotation)
+            }
+            if update.event.singleTap {
+                DispatchQueue.main.async { [weak self] in
+                    self?.onThumbwheelTap?(groupKey)
+                }
+            }
+            return
+        }
+
+        guard let update = session.backlightUpdate(from: message) else { return }
         workQueue.async { [weak self] in
             self?.applyLogitechBrightnessToState(
                 groupKey: groupKey,
                 childId: update.deviceIndex,
                 percent: update.percent
             )
+        }
+    }
+
+    private func postThumbwheelScroll(_ rotation: Int) {
+        let delta = max(-20, min(20, rotation))
+        guard delta != 0,
+              let event = CGEvent(
+                scrollWheelEvent2Source: nil,
+                units: .line,
+                wheelCount: 2,
+                wheel1: 0,
+                wheel2: Int32(delta),
+                wheel3: 0
+              ) else { return }
+        event.setIntegerValueField(.eventSourceUserData, value: InputInterceptor.syntheticEventTag)
+        event.post(tap: .cghidEventTap)
+    }
+
+    /// Enables/disables HID++ thumbwheel diversion for one Logitech mouse.
+    public func setThumbwheelDiverted(device: PeripheralState, enabled: Bool) {
+        guard device.protocolKind == .hidpp, device.capabilities.supportsThumbwheel else { return }
+        let stateKey = device.id
+        channelsLock.lock()
+        thumbwheelDesired[stateKey] = enabled
+        let applied = thumbwheelApplied[stateKey]
+        channelsLock.unlock()
+        guard applied != enabled else { return }
+        logitechQueue.async { [weak self] in
+            guard let self, let session = self.logitechSession(for: device.dongleKey) else { return }
+            let ok = session.setThumbwheelDiverted(deviceIndex: device.childId, diverted: enabled)
+            if ok {
+                self.channelsLock.lock()
+                self.thumbwheelApplied[stateKey] = enabled
+                self.channelsLock.unlock()
+                self.logEvent(
+                    deviceName: device.name,
+                    kind: .info,
+                    detail: "Thumbwheel \(enabled ? "diverted" : "native")"
+                )
+            }
         }
     }
 
@@ -1535,6 +1605,8 @@ public final class FluxHIDManager: @unchecked Sendable {
                     logitechChannels.removeValue(forKey: entry.key)
                     logitechSessions.removeValue(forKey: entry.key)
                     logitechDeviceCache.removeValue(forKey: entry.key)
+                    thumbwheelApplied = thumbwheelApplied.filter { !$0.key.hasPrefix("\(entry.key):") }
+                    thumbwheelDesired = thumbwheelDesired.filter { !$0.key.hasPrefix("\(entry.key):") }
                     groupKeyDevices.removeValue(forKey: entry.key)
                     removedName = channel.groupKey
                 }
@@ -1774,6 +1846,7 @@ public final class FluxHIDManager: @unchecked Sendable {
                             supportsBrightness: info.brightnessPercent != nil,
                             supportsSmartShift: info.supportsSmartShift,
                             supportsTunableTorque: info.supportsTunableTorque,
+                            supportsThumbwheel: info.supportsThumbwheel,
                             ledZoneCount: 0
                         ),
                         childId: info.index,

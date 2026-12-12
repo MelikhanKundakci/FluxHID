@@ -72,6 +72,7 @@ public struct DeviceCapabilities: Equatable, Sendable {
     public var supportsSleepTimer: Bool
     public var supportsSmartShift: Bool
     public var supportsTunableTorque: Bool
+    public var supportsThumbwheel: Bool
     public var ledZoneCount: Int
 
     public init(
@@ -86,6 +87,7 @@ public struct DeviceCapabilities: Equatable, Sendable {
         supportsSleepTimer: Bool = false,
         supportsSmartShift: Bool = false,
         supportsTunableTorque: Bool = false,
+        supportsThumbwheel: Bool = false,
         ledZoneCount: Int = 16
     ) {
         self.supportsBattery = supportsBattery
@@ -99,6 +101,7 @@ public struct DeviceCapabilities: Equatable, Sendable {
         self.supportsSleepTimer = supportsSleepTimer
         self.supportsSmartShift = supportsSmartShift
         self.supportsTunableTorque = supportsTunableTorque
+        self.supportsThumbwheel = supportsThumbwheel
         self.ledZoneCount = ledZoneCount
     }
 }

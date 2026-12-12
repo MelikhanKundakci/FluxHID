@@ -1,0 +1,62 @@
+name: Razer Testing
+description: Offer to test Razer support or provide a device/protocol capture
+title: "[Razer] "
+labels: ["enhancement", "razer"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for helping with Razer support. FluxHID does not claim Razer
+        vendor control yet — please read [docs/RAZER.md](https://github.com/MelikhanKundakci/FluxHID/blob/main/docs/RAZER.md).
+        **Never paste serial numbers or personal data.**
+  - type: input
+    id: model
+    attributes:
+      label: Razer model
+      placeholder: e.g. Razer DeathAdder V3 Pro
+    validations:
+      required: true
+  - type: input
+    id: vidpid
+    attributes:
+      label: VID:PID
+      description: From the FluxHID dump or the capture file.
+      placeholder: "1532:00B7"
+    validations:
+      required: true
+  - type: dropdown
+    id: connection
+    attributes:
+      label: Connection
+      options:
+        - USB cable
+        - 2.4 GHz dongle
+        - Bluetooth
+        - Multiple / unsure
+    validations:
+      required: true
+  - type: input
+    id: macos
+    attributes:
+      label: macOS version
+      placeholder: "14.6 / 15.2 / 26.x"
+  - type: textarea
+    id: capture
+    attributes:
+      label: Capture bundle
+      description: Run `./scripts/razer-capture.sh` and paste/attach the generated file.
+      render: markdown
+    validations:
+      required: true
+  - type: checkboxes
+    id: availability
+    attributes:
+      label: Testing
+      options:
+        - label: I can install a test build and report results.
+        - label: I can provide a USB protocol capture of one action.
+  - type: textarea
+    id: notes
+    attributes:
+      label: Notes
+      description: What works natively? Which features matter to you? Does Razer software run?

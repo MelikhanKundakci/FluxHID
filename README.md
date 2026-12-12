@@ -35,6 +35,7 @@ Vendor suites on macOS are often heavy, leak memory, flood the HID queue, lose w
 ## Feature highlights
 
 - **Per-device setup:** button bindings, DPI stages, Sniper DPI and vendor buttons are stored per physical device, with the profile as fallback. A HID-level check attributes clicks to the mouse that actually sent them.
+- **Thumbwheel support (MX Master 3S):** HID++ `0x2150` diversion keeps horizontal scrolling while the thumbwheel **tap** can run any binding, macro, shortcut or app/URL; native mode is restored on quit.
 - **Macro studio with real steps:** type text, press recorded key combinations, left/right/middle mouse clicks and delays (e.g. 120 ms) in any order. Run macros from a mouse button, an unused keyboard key (Home/End/F13/…), or Test Run. The original key is swallowed while FluxHID runs.
 - **Searchable macOS action catalog:** Mission Control, App Exposé, Spaces, screenshots, Lock Screen, volume/brightness/media keys, window/tab shortcuts, copy/paste/cut/undo, DPI/profile cycling, **custom keyboard shortcuts** and **open app / URL** — all assignable to any mouse button.
 - **Corsair:** DPI stages, polling rate, angle snapping, sleep timer, white/RGB lighting (including K65 PLUS hardware mode), battery, firmware, vendor buttons, and Bluetooth battery via the macOS fallback.
@@ -91,7 +92,14 @@ Feature-gated through the device's own feature table (`0x0001`):
 | --- | --- | --- |
 | Corsair | ✅ IRONCLAW RGB WIRELESS SE, K65 PLUS WIRELESS, Slipstream receivers | DPI/RGB/polling/battery over USB & Slipstream; the mouse's onboard DPI buttons still change firmware stages in hardware mode; Bluetooth: battery via macOS fallback, app-level DPI/RGB gated |
 | Logitech | ✅ MX Master 3S, MX Keys S over Bolt and Bluetooth | HID++ 2.0; MX Master 3S has no adjustable report rate (~125 Hz) |
-| Razer | ❌ not verified | No wireless Razer hardware available for testing; input engine works, vendor protocol support is not claimed |
+| Razer | ❌ not verified | No Razer hardware available for testing; input engine works, vendor protocol support is not claimed. [Help test Razer →](docs/RAZER.md) |
+
+## Help test Razer (and other vendors)
+
+No Razer hardware is available to the maintainer, so Razer remains unverified.
+If you own a Razer device, run `./scripts/razer-capture.sh` and open a
+[Razer Testing issue](https://github.com/MelikhanKundakci/FluxHID/issues/new?template=razer_testing.yml).
+The full plan and capture instructions are in [docs/RAZER.md](docs/RAZER.md).
 
 ## What FluxHID does **not** do (yet)
 
@@ -99,7 +107,7 @@ Feature-gated through the device's own feature table (`0x0001`):
 - **Corsair over Bluetooth is limited.** Many devices expose no vendor interface over Bluetooth: battery is read through macOS where available, while app-level RGB/DPI/polling controls are hidden instead of pretending to work. The mouse's own DPI buttons can still switch its onboard stages in hardware mode; FluxHID's DPI actions work over USB or Slipstream.
 - **Logitech features depend on the model.** Only features advertised by the device are shown. The MX Master 3S, for example, has a fixed ~125 Hz report rate.
 - **No Apple notarization.** Releases are unsigned/not notarized (no Apple Developer account yet). Gatekeeper requires a one-time `xattr -cr` and brew updates may require re-granting Accessibility.
-- **Custom thumbwheel remapping (`0x2150`) is not implemented.** On the MX Master 3S the thumbwheel already scrolls horizontally through native macOS HID and keeps working in FluxHID. What is missing is diverting it into HID++ events to bind custom actions or macros; SmartShift and DPI are implemented.
+- **Only the thumbwheel *tap* is remappable.** FluxHID diverts the MX Master 3S thumbwheel (`0x2150`) so its press can run a binding, macro, shortcut or app/URL; rotation is passed back as normal horizontal scrolling. Rotation itself cannot be mapped to arbitrary actions yet.
 - **macOS 14+ only.** Uses modern SwiftUI/IOKit APIs and a universal arm64/x86_64 build.
 
 ## Installation

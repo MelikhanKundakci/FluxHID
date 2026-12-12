@@ -256,6 +256,7 @@ final class AppViewModel: ObservableObject {
                 }
                 self.knownDeviceIDs = ids
                 self.migrateLegacyVendorBindings(for: updated)
+                self.syncThumbwheel(for: updated)
                 self.flushPendingHardwareIfNeeded()
                 self.ensureDefaultMenuBarSelection(for: updated)
                 self.checkLowBattery(devices: updated)
@@ -311,6 +312,9 @@ final class AppViewModel: ObservableObject {
 
         hidManager.onSuppressMouseButtons = { [weak self] duration in
             self?.inputInterceptor.suppressMouseButtons(for: duration)
+        }
+        hidManager.onThumbwheelTap = { [weak self] deviceKey in
+            self?.handleThumbwheelTap(deviceKey: deviceKey)
         }
         hidManager.onVendorButtonEvent = { [weak self] event in
             DispatchQueue.main.async {
@@ -873,6 +877,43 @@ final class AppViewModel: ObservableObject {
         mutateActiveProfile { $0.removeVendorBinding(for: key, deviceKey: deviceKey) }
     }
 
+    func thumbwheelEnabled(for device: PeripheralState) -> Bool {
+        activeProfile.thumbwheelEnabled(forKey: device.dongleKey)
+    }
+
+    func setThumbwheelEnabled(_ enabled: Bool, for device: PeripheralState) {
+        mutateActiveProfile { $0.setThumbwheelEnabled(enabled, forKey: device.dongleKey) }
+        hidManager.setThumbwheelDiverted(device: device, enabled: enabled)
+    }
+
+    func thumbwheelBinding(for device: PeripheralState) -> MouseButtonBinding {
+        activeProfile.thumbwheelTapBinding(forKey: device.dongleKey)
+    }
+
+    func setThumbwheelBinding(_ binding: MouseButtonBinding, for device: PeripheralState) {
+        mutateActiveProfile { $0.setThumbwheelTapBinding(binding, forKey: device.dongleKey) }
+    }
+
+    private func syncThumbwheel(for devices: [PeripheralState]) {
+        for device in devices where device.capabilities.supportsThumbwheel {
+            hidManager.setThumbwheelDiverted(
+                device: device,
+                enabled: activeProfile.thumbwheelEnabled(forKey: device.dongleKey)
+            )
+        }
+    }
+
+    private func handleThumbwheelTap(deviceKey: String) {
+        let binding = activeProfile.thumbwheelTapBinding(forKey: deviceKey)
+        if let macroID = binding.macroID, let macro = settings.macros.first(where: { $0.id == macroID }) {
+            MacroRunner.run(macro)
+        } else if binding.action == .customShortcut || binding.action == .openTarget {
+            InputInterceptor.triggerBinding(binding)
+        } else if binding.action != .passthrough {
+            InputInterceptor.triggerAction(binding.action)
+        }
+    }
+
     /// Vendor keys relevant to the selected device (keys embed the device PID).
     /// Extra buttons shown for a device: its own explicit set; legacy
     /// profile-wide buttons only belong to the first mouse.
@@ -1012,10 +1053,28 @@ final class AppViewModel: ObservableObject {
         }
     }
 
+    func duplicateMacro(id: UUID) {
+        guard let source = settings.macros.first(where: { $0.id == id }) else { return }
+        var copy = MacroDefinition(name: "\(source.name) Copy")
+        copy.steps = source.steps.map { step in
+            MacroStep(
+                kind: step.kind,
+                text: step.text,
+                keyCode: step.keyCode,
+                modifiersRaw: step.modifiersRaw,
+                delayMs: step.delayMs
+            )
+        }
+        settings.macros.append(copy)
+    }
+
     func deleteMacro(id: UUID) {
         settings.macros.removeAll { $0.id == id }
         for i in settings.profiles.indices {
             settings.profiles[i].keyMacroBindings.removeAll { $0.macroID == id }
+            for (key, binding) in settings.profiles[i].deviceThumbwheelTapBindings where binding.macroID == id {
+                settings.profiles[i].deviceThumbwheelTapBindings[key] = MouseButtonBinding(action: .passthrough)
+            }
         }
         for i in settings.profiles.indices {
             if settings.profiles[i].sideButtonBack.macroID == id {
@@ -1071,6 +1130,8 @@ final class AppViewModel: ObservableObject {
             deviceMouseBindings: profile.deviceMouseBindings,
             deviceExtraButtons: profile.deviceExtraButtons,
             deviceVendorButtonBindings: profile.deviceVendorButtonBindings,
+            deviceThumbwheelEnabled: profile.deviceThumbwheelEnabled,
+            deviceThumbwheelTapBindings: profile.deviceThumbwheelTapBindings,
             antiChatterEnabled: profile.antiChatterEnabled,
             debounceThresholdMs: profile.debounceThresholdMs,
             perKeyDebounceMs: profile.perKeyDebounceMs,
@@ -1145,6 +1206,8 @@ final class AppViewModel: ObservableObject {
                 deviceMouseBindings: imported.deviceMouseBindings,
                 deviceExtraButtons: imported.deviceExtraButtons,
                 deviceVendorButtonBindings: imported.deviceVendorButtonBindings,
+                deviceThumbwheelEnabled: imported.deviceThumbwheelEnabled,
+                deviceThumbwheelTapBindings: imported.deviceThumbwheelTapBindings,
                 antiChatterEnabled: imported.antiChatterEnabled,
                 debounceThresholdMs: imported.debounceThresholdMs,
                 perKeyDebounceMs: imported.perKeyDebounceMs,

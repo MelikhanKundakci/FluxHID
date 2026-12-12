@@ -54,6 +54,15 @@ public enum MacroRunner {
                         up.post(tap: .cghidEventTap)
                     }
 
+                case .mouseMove:
+                    let parts = step.text.split(separator: ",").compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }
+                    guard parts.count == 2 else { continue }
+                    let point = CGPoint(x: parts[0], y: parts[1])
+                    if let move = CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left) {
+                        move.setIntegerValueField(.eventSourceUserData, value: InputInterceptor.syntheticEventTag)
+                        move.post(tap: .cghidEventTap)
+                    }
+
                 case .text:
                     guard !step.text.isEmpty else { continue }
                     for scalar in step.text.utf16 {

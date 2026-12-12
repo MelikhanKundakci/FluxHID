@@ -30,6 +30,7 @@ public enum HIDPPProtocol {
         case reportRate = 0x8060
         case extendedReportRate = 0x8061
         case deviceInformation = 0x0003
+        case thumbwheel = 0x2150
     }
 
     public struct Message: Equatable, Sendable {
@@ -288,6 +289,70 @@ public enum HIDPPProtocol {
             params[11] = config[13]
         }
         return params
+    }
+
+    // MARK: - Thumbwheel (0x2150)
+
+    public struct ThumbwheelInfo: Equatable, Sendable {
+        public let nativeResolution: Int
+        public let divertedResolution: Int
+        public let invertedDefault: Bool
+        public let capabilities: Int
+    }
+
+    public struct ThumbwheelEvent: Equatable, Sendable {
+        public let rotation: Int
+        public let singleTap: Bool
+        public let touch: Bool
+        public let rotationStatus: Int
+    }
+
+    public struct ThumbwheelStatus: Equatable, Sendable {
+        public let diverted: Bool
+        public let inverted: Bool
+    }
+
+    /// 0x2150 fn 0: native/diverted resolution, direction flag, capabilities, time unit.
+    public static func parseThumbwheelInfo(_ message: Message) -> ThumbwheelInfo? {
+        let p = message.parameters
+        guard p.count >= 8 else { return nil }
+        let native = Int(p[0]) << 8 | Int(p[1])
+        let diverted = Int(p[2]) << 8 | Int(p[3])
+        let inverted = (p[4] & 0x01) == 0 // bit 0 = positive when right/front, 0 = left/back
+        let capabilities = Int(p[5] & 0x0F)
+        guard native > 0 || diverted > 0 else { return nil }
+        return ThumbwheelInfo(
+            nativeResolution: native,
+            divertedResolution: diverted,
+            invertedDefault: inverted,
+            capabilities: capabilities
+        )
+    }
+
+    /// 0x2150 fn 1: `[reportingMode, flags]`.
+    public static func parseThumbwheelStatus(_ message: Message) -> ThumbwheelStatus? {
+        let p = message.parameters
+        guard p.count >= 2, p[0] <= 1 else { return nil }
+        return ThumbwheelStatus(diverted: p[0] == 1, inverted: (p[1] & 0x01) != 0)
+    }
+
+    /// 0x2150 event fn 0: `[rotationHi, rotationLo, timeHi, timeLo, status, flags]`.
+    public static func parseThumbwheelEvent(_ message: Message) -> ThumbwheelEvent? {
+        let p = message.parameters
+        guard p.count >= 6 else { return nil }
+        let raw = UInt16(p[0]) << 8 | UInt16(p[1])
+        let rotation = Int(Int16(bitPattern: raw))
+        let flags = p[5]
+        return ThumbwheelEvent(
+            rotation: rotation,
+            singleTap: (flags & 0x08) != 0,
+            touch: (flags & 0x02) != 0,
+            rotationStatus: Int(p[4])
+        )
+    }
+
+    public static func thumbwheelReportingParameters(diverted: Bool, inverted: Bool) -> [UInt8] {
+        [diverted ? 0x01 : 0x00, inverted ? 0x01 : 0x00, 0x00]
     }
 
     // MARK: - SmartShift (0x2111 / 0x2110)

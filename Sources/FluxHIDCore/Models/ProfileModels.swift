@@ -141,6 +141,7 @@ public enum MacroStepKind: String, Codable, Sendable, CaseIterable {
     case text
     case keyTap
     case mouseClick
+    case mouseMove
     case delayMs
 
     public func displayName(in language: AppLanguage = .english) -> String {
@@ -187,6 +188,11 @@ public struct MacroStep: Codable, Equatable, Identifiable, Sendable {
     /// `button`: 0 left, 1 right, 2 middle.
     public static func mouseClick(button: UInt16) -> MacroStep {
         MacroStep(kind: .mouseClick, keyCode: button)
+    }
+
+    /// Absolute global screen position, stored as `"x,y"` in `text`.
+    public static func mouseMove(x: Int, y: Int) -> MacroStep {
+        MacroStep(kind: .mouseMove, text: "\(x),\(y)")
     }
 }
 
@@ -326,6 +332,8 @@ public struct DeviceProfile: Codable, Equatable, Identifiable, Sendable {
     public var deviceExtraButtons: [String: [Int]]
     /// Vendor button bindings per device.
     public var deviceVendorButtonBindings: [String: [String: MouseButtonBinding]]
+    public var deviceThumbwheelEnabled: [String: Bool]
+    public var deviceThumbwheelTapBindings: [String: MouseButtonBinding]
 
     // Keyboard
     public var antiChatterEnabled: Bool
@@ -362,6 +370,8 @@ public struct DeviceProfile: Codable, Equatable, Identifiable, Sendable {
         case deviceMouseBindings
         case deviceExtraButtons
         case deviceVendorButtonBindings
+        case deviceThumbwheelEnabled
+        case deviceThumbwheelTapBindings
         case antiChatterEnabled
         case debounceThresholdMs
         case perKeyDebounceMs
@@ -395,6 +405,8 @@ public struct DeviceProfile: Codable, Equatable, Identifiable, Sendable {
         deviceMouseBindings: [String: [Int: MouseButtonBinding]] = [:],
         deviceExtraButtons: [String: [Int]] = [:],
         deviceVendorButtonBindings: [String: [String: MouseButtonBinding]] = [:],
+        deviceThumbwheelEnabled: [String: Bool] = [:],
+        deviceThumbwheelTapBindings: [String: MouseButtonBinding] = [:],
         antiChatterEnabled: Bool = true,
         debounceThresholdMs: Double = 40.0,
         perKeyDebounceMs: [UInt16: Double] = [:],
@@ -426,6 +438,8 @@ public struct DeviceProfile: Codable, Equatable, Identifiable, Sendable {
         self.deviceMouseBindings = deviceMouseBindings
         self.deviceExtraButtons = deviceExtraButtons
         self.deviceVendorButtonBindings = deviceVendorButtonBindings
+        self.deviceThumbwheelEnabled = deviceThumbwheelEnabled
+        self.deviceThumbwheelTapBindings = deviceThumbwheelTapBindings
         self.antiChatterEnabled = antiChatterEnabled
         self.debounceThresholdMs = debounceThresholdMs
         self.perKeyDebounceMs = perKeyDebounceMs
@@ -465,6 +479,8 @@ public struct DeviceProfile: Codable, Equatable, Identifiable, Sendable {
         self.deviceMouseBindings = try container.decodeIfPresent([String: [Int: MouseButtonBinding]].self, forKey: .deviceMouseBindings) ?? [:]
         self.deviceExtraButtons = try container.decodeIfPresent([String: [Int]].self, forKey: .deviceExtraButtons) ?? [:]
         self.deviceVendorButtonBindings = try container.decodeIfPresent([String: [String: MouseButtonBinding]].self, forKey: .deviceVendorButtonBindings) ?? [:]
+        self.deviceThumbwheelEnabled = try container.decodeIfPresent([String: Bool].self, forKey: .deviceThumbwheelEnabled) ?? [:]
+        self.deviceThumbwheelTapBindings = try container.decodeIfPresent([String: MouseButtonBinding].self, forKey: .deviceThumbwheelTapBindings) ?? [:]
         self.antiChatterEnabled = try container.decodeIfPresent(Bool.self, forKey: .antiChatterEnabled) ?? true
         self.debounceThresholdMs = try container.decodeIfPresent(Double.self, forKey: .debounceThresholdMs) ?? 40.0
         self.perKeyDebounceMs = try container.decodeIfPresent([UInt16: Double].self, forKey: .perKeyDebounceMs) ?? [:]
@@ -560,6 +576,26 @@ public struct DeviceProfile: Codable, Equatable, Identifiable, Sendable {
     }
 
     // MARK: - Vendor buttons per device
+
+    public func thumbwheelEnabled(forKey key: String?) -> Bool {
+        guard let key else { return false }
+        return deviceThumbwheelEnabled[key] ?? false
+    }
+
+    public mutating func setThumbwheelEnabled(_ enabled: Bool, forKey key: String) {
+        deviceThumbwheelEnabled[key] = enabled
+    }
+
+    public func thumbwheelTapBinding(forKey key: String?) -> MouseButtonBinding {
+        guard let key, let binding = deviceThumbwheelTapBindings[key] else {
+            return MouseButtonBinding(action: .passthrough)
+        }
+        return binding
+    }
+
+    public mutating func setThumbwheelTapBinding(_ binding: MouseButtonBinding, forKey key: String) {
+        deviceThumbwheelTapBindings[key] = binding
+    }
 
     public func vendorBinding(for key: String, deviceKey: String?) -> MouseButtonBinding {
         if let deviceKey, let override = deviceVendorButtonBindings[deviceKey]?[key] {

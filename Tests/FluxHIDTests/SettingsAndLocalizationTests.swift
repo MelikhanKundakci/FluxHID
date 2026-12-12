@@ -273,4 +273,19 @@ final class SettingsAndLocalizationTests: XCTestCase {
     }
 
 
+    func testPerDeviceThumbwheelSettingsRoundTrip() throws {
+        var profile = DeviceProfile(name: "Thumb")
+        profile.setThumbwheelEnabled(true, forKey: "device-a")
+        profile.setThumbwheelTapBinding(
+            MouseButtonBinding(action: .missionControl),
+            forKey: "device-a"
+        )
+
+        let data = try JSONEncoder().encode(profile)
+        let decoded = try JSONDecoder().decode(DeviceProfile.self, from: data)
+        XCTAssertTrue(decoded.thumbwheelEnabled(forKey: "device-a"))
+        XCTAssertFalse(decoded.thumbwheelEnabled(forKey: "device-b"))
+        XCTAssertEqual(decoded.thumbwheelTapBinding(forKey: "device-a").action, .missionControl)
+    }
+
 }

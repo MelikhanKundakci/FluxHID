@@ -32,6 +32,8 @@ struct KeyboardView: View {
     @State private var newStepText: String = ""
     @State private var newStepDelayMs: Int = 120
     @State private var newStepButton: UInt16 = 0
+    @State private var newStepMoveX: Int = 0
+    @State private var newStepMoveY: Int = 0
     @State private var recordingMacroKeyFor: UUID?
     @State private var macroKeyMonitor: Any?
 
@@ -595,6 +597,15 @@ struct KeyboardView: View {
                         .controlSize(.small)
 
                         Button {
+                            viewModel.duplicateMacro(id: macro.id)
+                        } label: {
+                            Image(systemName: "doc.on.doc")
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .help(viewModel.tr("kb.duplicateMacro"))
+
+                        Button {
                             viewModel.deleteMacro(id: macro.id)
                         } label: {
                             Label(viewModel.tr("kb.delete"), systemImage: "trash")
@@ -671,6 +682,13 @@ struct KeyboardView: View {
                             }
                             .labelsHidden()
                             .frame(maxWidth: 180)
+                        case .mouseMove:
+                            TextField(viewModel.tr("kb.moveX"), value: $newStepMoveX, formatter: NumberFormatter())
+                                .textFieldStyle(.roundedBorder)
+                                .frame(width: 80)
+                            TextField(viewModel.tr("kb.moveY"), value: $newStepMoveY, formatter: NumberFormatter())
+                                .textFieldStyle(.roundedBorder)
+                                .frame(width: 80)
                         case .keyTap:
                             Button(recordingMacroKeyFor == macro.id
                                 ? viewModel.tr("kb.pressAnyKey")
@@ -741,6 +759,32 @@ struct KeyboardView: View {
         case .mouseClick:
             Text(mouseButtonName(step.keyCode))
                 .font(.callout)
+        case .mouseMove:
+            let parts = step.text.split(separator: ",").compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }
+            let x = parts.count == 2 ? parts[0] : 0
+            let y = parts.count == 2 ? parts[1] : 0
+            HStack(spacing: 6) {
+                TextField(viewModel.tr("kb.moveX"), value: Binding(
+                    get: { x },
+                    set: { value in
+                        viewModel.updateMacroStep(macroID: macro.id, stepID: step.id) {
+                            $0.text = "\(value),\(y)"
+                        }
+                    }
+                ), formatter: NumberFormatter())
+                .textFieldStyle(.roundedBorder)
+                .frame(width: 80)
+                TextField(viewModel.tr("kb.moveY"), value: Binding(
+                    get: { y },
+                    set: { value in
+                        viewModel.updateMacroStep(macroID: macro.id, stepID: step.id) {
+                            $0.text = "\(x),\(value)"
+                        }
+                    }
+                ), formatter: NumberFormatter())
+                .textFieldStyle(.roundedBorder)
+                .frame(width: 80)
+            }
         }
     }
 
@@ -755,6 +799,8 @@ struct KeyboardView: View {
             viewModel.addMacroStep(macroID: macro.id, step: .delayMs(newStepDelayMs))
         case .mouseClick:
             viewModel.addMacroStep(macroID: macro.id, step: .mouseClick(button: newStepButton))
+        case .mouseMove:
+            viewModel.addMacroStep(macroID: macro.id, step: .mouseMove(x: newStepMoveX, y: newStepMoveY))
         case .keyTap:
             if recordingMacroKeyFor == macro.id {
                 stopMacroKeyRecording()
@@ -807,6 +853,7 @@ struct KeyboardView: View {
             case .text: return "\"\(step.text)\""
             case .keyTap: return shortcutDisplay(step)
             case .mouseClick: return mouseButtonName(step.keyCode)
+            case .mouseMove: return "move \(step.text)"
             case .delayMs: return "\(step.delayMs) ms"
             }
         }.joined(separator: " → ")
@@ -817,6 +864,7 @@ struct KeyboardView: View {
         case .text: return "text.cursor"
         case .keyTap: return "keyboard"
         case .mouseClick: return "computermouse"
+        case .mouseMove: return "cursorarrow.motionlines"
         case .delayMs: return "timer"
         }
     }

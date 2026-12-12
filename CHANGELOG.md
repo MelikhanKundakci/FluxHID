@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+### Macros, keyboard triggers and thumbwheel
+- Macro Studio is a real step editor: text, recorded key taps,
+  left/right/middle clicks, absolute mouse moves and delays; steps can be
+  reordered, deleted and macros duplicated.
+- Macros can run from mouse buttons, from unused keyboard keys
+  (Home/End/F13/…, original key swallowed) or Test Run (2 s banner).
+  "From Key" is capture-only.
+- HID++ `0x2150` thumbwheel diversion for MX Master 3S: rotation keeps
+  horizontal scrolling, tap runs a per-device binding/macro; native mode
+  is restored on quit.
+
+### Razer test readiness
+- Add docs/RAZER.md, a read-only `razer-capture.sh` collector and a Razer
+  Testing issue template. Razer remains explicitly unverified until real
+  hardware is tested; no vendor support is claimed.
+
 ## v1.0.8 (2026-12-12)
 
 A large feature release: native Logitech HID++ 2.0 support, per-device

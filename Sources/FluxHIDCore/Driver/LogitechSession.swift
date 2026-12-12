@@ -22,6 +22,7 @@ final class LogitechSession {
         let smartShiftTorque: Int?
         let supportsSmartShift: Bool
         let supportsTunableTorque: Bool
+        let supportsThumbwheel: Bool
     }
 
     private let channel: HIDPPChannel
@@ -38,6 +39,11 @@ final class LogitechSession {
     private var identityCache: [UInt8: (modelID: String?, firmware: String?)] = [:]
     private var smartShiftFeatureByDevice: [UInt8: UInt16] = [:]
     private var torqueSupportByDevice: [UInt8: Bool] = [:]
+    private var thumbwheelInfoCache: [UInt8: HIDPPProtocol.ThumbwheelInfo] = [:]
+    private var thumbwheelOriginalStatus: [UInt8: HIDPPProtocol.ThumbwheelStatus] = [:]
+    private var thumbwheelInverted: [UInt8: Bool] = [:]
+    private var thumbwheelDiverted: Set<UInt8> = []
+    private let thumbwheelLock = NSLock()
     private var presentIndexes: Set<UInt8> = []
     private var missCounts: [UInt8: Int] = [:]
     private var probeCount = 0
@@ -171,6 +177,7 @@ final class LogitechSession {
         let dpiValues = kind == .mouse ? deviceDPIValues(index: index) : nil
         let identity = deviceIdentity(index: index)
         let smartShift = kind == .mouse ? smartShiftStatus(index: index) : nil
+        let thumbwheel = kind == .mouse ? thumbwheelInfo(index: index) : nil
         return DeviceInfo(
             index: index,
             name: name,
@@ -188,7 +195,8 @@ final class LogitechSession {
             smartShiftThreshold: smartShift?.threshold,
             smartShiftTorque: smartShift?.torque,
             supportsSmartShift: smartShift != nil,
-            supportsTunableTorque: smartShift?.supportsTorque ?? false
+            supportsTunableTorque: smartShift?.supportsTorque ?? false,
+            supportsThumbwheel: thumbwheel != nil
         )
     }
 
@@ -335,6 +343,90 @@ final class LogitechSession {
         }
         dpiListCache[index] = values
         return values
+    }
+
+    private func thumbwheelInfo(index: UInt8) -> HIDPPProtocol.ThumbwheelInfo? {
+        if let cached = thumbwheelInfoCache[index] { return cached }
+        guard let feature = featureIndex(.thumbwheel, deviceIndex: index),
+              let response = request(deviceIndex: index, featureIndex: feature, functionID: 0, parameters: [0x00, 0x00, 0x00]),
+              let info = HIDPPProtocol.parseThumbwheelInfo(response) else {
+            return nil
+        }
+        thumbwheelInfoCache[index] = info
+        return info
+    }
+
+    func setThumbwheelDiverted(deviceIndex: UInt8, diverted: Bool) -> Bool {
+        guard let feature = featureIndex(.thumbwheel, deviceIndex: deviceIndex) else { return false }
+        var inverted = false
+        if let statusResponse = request(deviceIndex: deviceIndex, featureIndex: feature, functionID: 1, parameters: [0x00, 0x00, 0x00]),
+           let status = HIDPPProtocol.parseThumbwheelStatus(statusResponse) {
+            if thumbwheelOriginalStatus[deviceIndex] == nil {
+                thumbwheelOriginalStatus[deviceIndex] = status
+            }
+            inverted = status.inverted
+        }
+        guard writeRequest(
+            deviceIndex: deviceIndex,
+            featureIndex: feature,
+            functionID: 2,
+            parameters: HIDPPProtocol.thumbwheelReportingParameters(diverted: diverted, inverted: inverted)
+        ) != nil else {
+            return false
+        }
+        thumbwheelLock.lock()
+        if diverted {
+            thumbwheelDiverted.insert(deviceIndex)
+        } else {
+            thumbwheelDiverted.remove(deviceIndex)
+        }
+        thumbwheelInverted[deviceIndex] = inverted
+        thumbwheelLock.unlock()
+        return true
+    }
+
+    func restoreThumbwheel(deviceIndex: UInt8) {
+        guard let feature = featureIndex(.thumbwheel, deviceIndex: deviceIndex),
+              let original = thumbwheelOriginalStatus[deviceIndex] else { return }
+        _ = writeRequest(
+            deviceIndex: deviceIndex,
+            featureIndex: feature,
+            functionID: 2,
+            parameters: HIDPPProtocol.thumbwheelReportingParameters(
+                diverted: original.diverted,
+                inverted: original.inverted
+            )
+        )
+        thumbwheelLock.lock()
+        thumbwheelDiverted.remove(deviceIndex)
+        thumbwheelLock.unlock()
+        thumbwheelOriginalStatus.removeValue(forKey: deviceIndex)
+    }
+
+    func thumbwheelUpdate(from message: HIDPPProtocol.Message) -> (deviceIndex: UInt8, event: HIDPPProtocol.ThumbwheelEvent)? {
+        let featureKey = (UInt32(message.deviceIndex) << 16) | UInt32(HIDPPProtocol.Feature.thumbwheel.rawValue)
+        guard message.isNotification,
+              let feature = featureCache[featureKey],
+              feature == message.featureIndex else {
+            return nil
+        }
+        thumbwheelLock.lock()
+        let isDiverted = thumbwheelDiverted.contains(message.deviceIndex)
+        let isInverted = thumbwheelInverted[message.deviceIndex] ?? false
+        thumbwheelLock.unlock()
+        guard isDiverted,
+              var event = HIDPPProtocol.parseThumbwheelEvent(message) else {
+            return nil
+        }
+        if isInverted, event.rotation != 0 {
+            event = HIDPPProtocol.ThumbwheelEvent(
+                rotation: -event.rotation,
+                singleTap: event.singleTap,
+                touch: event.touch,
+                rotationStatus: event.rotationStatus
+            )
+        }
+        return (message.deviceIndex, event)
     }
 
     /// Static identity from 0x0003 (read once per connection).

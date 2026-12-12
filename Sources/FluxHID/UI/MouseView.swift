@@ -208,6 +208,28 @@ struct MouseView: View {
                                 }
                             }
                         }
+
+                        if mouse.capabilities.supportsThumbwheel {
+                            Divider()
+                            Toggle(viewModel.tr("mouse.thumbwheelEnabled"), isOn: Binding(
+                                get: { viewModel.thumbwheelEnabled(for: mouse) },
+                                set: { viewModel.setThumbwheelEnabled($0, for: mouse) }
+                            ))
+                            if viewModel.thumbwheelEnabled(for: mouse) {
+                                buttonBindingRow(
+                                    title: viewModel.tr("mouse.thumbwheelTap"),
+                                    rowKey: "thumbwheel",
+                                    binding: Binding(
+                                        get: { viewModel.thumbwheelBinding(for: mouse) },
+                                        set: { viewModel.setThumbwheelBinding($0, for: mouse) }
+                                    )
+                                )
+                            }
+                            Text(viewModel.tr("mouse.thumbwheelHint"))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                     } else {
                         Text(viewModel.tr("mouse.nonBragiNote", mouse.protocolKind.rawValue))
                             .font(.caption)
