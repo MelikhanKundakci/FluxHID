@@ -89,17 +89,17 @@ Feature-gated through the device's own feature table (`0x0001`):
 
 | Vendor | Live verification | Notes |
 | --- | --- | --- |
-| Corsair | ✅ IRONCLAW RGB WIRELESS SE, K65 PLUS WIRELESS, Slipstream receivers | DPI/RGB/polling/battery over USB & Slipstream; Bluetooth: battery via macOS fallback, RGB/DPI gated |
+| Corsair | ✅ IRONCLAW RGB WIRELESS SE, K65 PLUS WIRELESS, Slipstream receivers | DPI/RGB/polling/battery over USB & Slipstream; the mouse's onboard DPI buttons still change firmware stages in hardware mode; Bluetooth: battery via macOS fallback, app-level DPI/RGB gated |
 | Logitech | ✅ MX Master 3S, MX Keys S over Bolt and Bluetooth | HID++ 2.0; MX Master 3S has no adjustable report rate (~125 Hz) |
 | Razer | ❌ not verified | No wireless Razer hardware available for testing; input engine works, vendor protocol support is not claimed |
 
 ## What FluxHID does **not** do (yet)
 
 - **Razer vendor control.** The universal input features work with Razer mice, but lighting/DPI profiles are **not implemented or verified** — there was no hardware to test against. Fixtures and protocol work are welcome.
-- **Corsair over Bluetooth is limited.** Many devices expose no vendor interface over Bluetooth: battery is read through macOS where available, while RGB/DPI/polling controls are hidden instead of pretending to work.
+- **Corsair over Bluetooth is limited.** Many devices expose no vendor interface over Bluetooth: battery is read through macOS where available, while app-level RGB/DPI/polling controls are hidden instead of pretending to work. The mouse's own DPI buttons can still switch its onboard stages in hardware mode; FluxHID's DPI actions work over USB or Slipstream.
 - **Logitech features depend on the model.** Only features advertised by the device are shown. The MX Master 3S, for example, has a fixed ~125 Hz report rate.
 - **No Apple notarization.** Releases are unsigned/not notarized (no Apple Developer account yet). Gatekeeper requires a one-time `xattr -cr` and brew updates may require re-granting Accessibility.
-- **Thumbwheel (`0x2150`) is not implemented.** SmartShift and DPI are, but Logitech's horizontal thumbwheel capture/divert is still on the roadmap.
+- **Custom thumbwheel remapping (`0x2150`) is not implemented.** On the MX Master 3S the thumbwheel already scrolls horizontally through native macOS HID and keeps working in FluxHID. What is missing is diverting it into HID++ events to bind custom actions or macros; SmartShift and DPI are implemented.
 - **macOS 14+ only.** Uses modern SwiftUI/IOKit APIs and a universal arm64/x86_64 build.
 
 ## Installation
