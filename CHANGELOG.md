@@ -1,6 +1,11 @@
 # Changelog
 
-## Unreleased
+## v1.0.9 (2026-12-12)
+
+Thumbwheel diversion for the MX Master 3S, a real macro step editor with
+keyboard-key triggers, and Razer test readiness (capture tooling + issue
+template; Razer itself remains unverified).
+
 
 ### Macros, keyboard triggers and thumbwheel
 - Macro Studio is a real step editor: text, recorded key taps,
