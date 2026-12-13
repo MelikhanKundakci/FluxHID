@@ -1,6 +1,31 @@
 # Changelog
 
-## Unreleased
+## [1.1.0] - 2026-12-13
+
+### 1-click updater (excluded from App Store builds)
+- The GitHub release updater is upgraded to a proper self-updater: version and
+  release notes, mandatory SHA256 verification, download progress, a 24 h
+  ETag-aware auto-check, and a native update sheet with Update Now / Later.
+- Safe environments only: App Translocation, a non-`.app` bundle (`swift run`)
+  and unwritable locations fall back to the release page/DMG with a one-line
+  hint; Homebrew Caskroom installs hand off to
+  `brew upgrade --cask melikhankundakci/tap/fluxhid`.
+- The whole updater (checker, service, UI, tests) is compiled behind
+  `#if !APP_STORE`. Build with `APP_STORE=1 ./scripts/build-app.sh` (or
+  `-Xswiftc -DAPP_STORE`) to ship with zero updater code or UI.
+
+### License & branding
+- Standardized on MPL-2.0 and added an explicit branding notice to `NOTICE`
+  and the README: the application name, icon and branding assets remain the
+  property of the author and may not be used to redistribute modified or
+  unmodified builds on app stores.
+
+### Release pipeline
+- Unified the Homebrew tap sync on the `HOMEBREW_TAP_TOKEN` Fine-Grained PAT in
+  a dedicated `update-homebrew-tap` job, with a `workflow_dispatch` `tag`
+  input to re-sync an already-published release. The cask is updated
+  surgically (comments, `livecheck`, `caveats`, `zap` preserved) after
+  cross-checking the ZIP against its published SHA256.
 
 ### Idle stability
 - Reduce background HID traffic and pause it while the Mac is idle:

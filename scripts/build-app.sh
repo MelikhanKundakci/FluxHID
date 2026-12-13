@@ -40,7 +40,7 @@ elif git describe --tags --exact-match >/dev/null 2>&1; then
 elif git describe --tags >/dev/null 2>&1; then
     VERSION="$(git describe --tags | sed -E 's/^v([0-9]+\.[0-9]+\.[0-9]+).*/\1/')"
 else
-    VERSION="1.0.2"
+    VERSION="1.1.0"
 fi
 BUILD_NUMBER="${FLUXHID_BUILD_NUMBER:-$(git rev-list --count HEAD 2>/dev/null || echo 3)}"
 echo "FluxHID version ${VERSION} (build ${BUILD_NUMBER})"
