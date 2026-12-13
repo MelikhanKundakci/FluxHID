@@ -188,6 +188,8 @@ swift run fluxhid-probe             # one-shot device dump
 
 **FluxHID** is licensed under the **Mozilla Public License 2.0 (MPL-2.0)** — see the [LICENSE](LICENSE) and [NOTICE](NOTICE) files for details.
 
+Source code is licensed under [MPL-2.0](LICENSE). The application name, icon, and branding assets remain the property of the author and may not be used to redistribute modified or unmodified builds on app stores.
+
 - **Free to use & integrate:** You may use FluxHID in private, open-source, or commercial projects.
 - **File-level copyleft:** If you distribute modified FluxHID source files, those files must remain available under the MPL-2.0 with the original copyright notices intact. A larger work that combines FluxHID with other code does not have to be MPL-licensed.
 - **Attribution:** If you build a project or product based on FluxHID, please credit the original work in your documentation, release notes, or *About* section:
