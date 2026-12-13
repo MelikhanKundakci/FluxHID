@@ -19,7 +19,9 @@ struct DiagnosticsView: View {
                 menuBarBatteryCard
                 driversCard
                 icueConflictCard
+#if !APP_STORE
                 updateCard
+#endif
                 generalCard
                 eventsCard
             }
@@ -223,14 +225,41 @@ struct DiagnosticsView: View {
         }
     }
 
+#if !APP_STORE
     private var updateCard: some View {
         FluxCard(title: viewModel.tr("update.checkNow"), symbol: "arrow.down.circle.fill") {
-            if let version = viewModel.availableUpdateVersion {
-                Text(viewModel.tr("update.available", version))
-                    .font(.callout.weight(.semibold))
-                HStack(spacing: 8) {
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 3) {
+                    if let version = viewModel.availableUpdateVersion {
+                        Text(viewModel.tr("update.available", version))
+                            .font(.callout.weight(.semibold))
+                    } else {
+                        Text(viewModel.updateService.upToDate ? viewModel.tr("update.upToDate") : viewModel.tr("update.statusIdle"))
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                    }
+                    Text(viewModel.tr("update.currentVersion", viewModel.updateService.currentVersion))
+                        .font(.caption.monospaced())
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                if viewModel.updateService.isChecking {
+                    ProgressView()
+                        .controlSize(.small)
+                }
+            }
+
+            HStack(spacing: 8) {
+                Button(viewModel.tr("update.checkNow")) {
+                    viewModel.updateService.checkNow(reason: "manual")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(viewModel.updateService.isChecking)
+
+                if viewModel.availableUpdateVersion != nil {
                     Button(viewModel.tr("update.install")) {
-                        viewModel.updateService.installAvailableUpdate()
+                        viewModel.updateService.isShowingUpdateSheet = true
                     }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.small)
@@ -241,36 +270,28 @@ struct DiagnosticsView: View {
                     .buttonStyle(.bordered)
                     .controlSize(.small)
                 }
-                if let errorKey = viewModel.updateService.lastError {
-                    Text(viewModel.tr(errorKey))
-                        .font(.caption)
-                        .foregroundStyle(.red)
-                }
-            } else {
-                HStack(spacing: 8) {
-                    Text(viewModel.tr("update.upToDate"))
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    Button(viewModel.tr("update.checkNow")) {
-                        viewModel.updateService.checkNow(reason: "manual")
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    .disabled(viewModel.updateService.isChecking)
-                    if viewModel.updateService.isChecking {
-                        ProgressView()
-                            .controlSize(.small)
-                    }
-                }
-                if let errorKey = viewModel.updateService.lastError {
-                    Text(viewModel.tr(errorKey))
-                        .font(.caption)
-                        .foregroundStyle(.red)
-                }
+            }
+
+            Toggle(viewModel.tr("update.autoCheck"), isOn: Binding(
+                get: { viewModel.updateService.autoCheckEnabled },
+                set: { viewModel.updateService.setAutoCheckEnabled($0) }
+            ))
+            .controlSize(.small)
+
+            if viewModel.updateService.isHomebrewManaged {
+                Text(viewModel.tr("update.hint.homebrew"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            if let errorKey = viewModel.updateService.lastError {
+                Text(viewModel.tr(errorKey))
+                    .font(.caption)
+                    .foregroundStyle(.red)
             }
         }
     }
+#endif
 
     private var generalCard: some View {
         FluxCard(title: viewModel.tr("diag.generalSection"), symbol: "gearshape.fill") {

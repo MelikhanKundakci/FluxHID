@@ -506,7 +506,24 @@ public enum L10n {
         "update.checksumMismatch": "Downloaded update failed its checksum check",
         "update.notBundled": "Update install requires the bundled app",
         "update.unzipFailed": "Could not unpack the update",
-        "update.appNotFound": "Update archive did not contain FluxHID.app"
+        "update.appNotFound": "Update archive did not contain FluxHID.app",
+        "update.releaseNotes": "What's new",
+        "update.noReleaseNotes": "No release notes provided.",
+        "update.autoCheck": "Automatically check for updates daily",
+        "update.currentVersion": "Current version %@",
+        "update.statusIdle": "Not checked yet",
+        "update.missingChecksum": "Update has no checksum — installation aborted",
+        "update.httpError": "The update server returned an error",
+        "update.offline": "Could not reach the update server",
+        "update.installFailed": "The update could not be installed",
+        "update.homebrew": "Homebrew install detected. Update with Homebrew:",
+        "update.copyCommand": "Copy command",
+        "update.openTerminal": "Run in Terminal",
+        "update.downloadProgress": "Downloading update…",
+        "update.hint.translocation": "FluxHID is running from a read-only location. Move it to /Applications, then update.",
+        "update.hint.notBundled": "Updates can only be installed from the bundled app.",
+        "update.hint.unwritable": "The app folder is not writable. Move FluxHID to /Applications, then update.",
+        "update.hint.homebrew": "This copy is managed by Homebrew. Use 'brew upgrade --cask fluxhid'."
     ]
 
     private static let de: [String: String] = [
@@ -909,6 +926,23 @@ public enum L10n {
         "update.checksumMismatch": "Update-Prüfsumme stimmt nicht überein",
         "update.notBundled": "Update erfordert die gebündelte App",
         "update.unzipFailed": "Update konnte nicht entpackt werden",
-        "update.appNotFound": "Update-Archiv enthält keine FluxHID.app"
+        "update.appNotFound": "Update-Archiv enthält keine FluxHID.app",
+        "update.releaseNotes": "Neuerungen",
+        "update.noReleaseNotes": "Keine Versionshinweise vorhanden.",
+        "update.autoCheck": "Täglich automatisch nach Updates suchen",
+        "update.currentVersion": "Aktuelle Version %@",
+        "update.statusIdle": "Noch nicht geprüft",
+        "update.missingChecksum": "Update ohne Prüfsumme — Installation abgebrochen",
+        "update.httpError": "Der Update-Server hat einen Fehler zurückgegeben",
+        "update.offline": "Update-Server nicht erreichbar",
+        "update.installFailed": "Das Update konnte nicht installiert werden",
+        "update.homebrew": "Homebrew-Installation erkannt. Aktualisieren mit Homebrew:",
+        "update.copyCommand": "Befehl kopieren",
+        "update.openTerminal": "Im Terminal ausführen",
+        "update.downloadProgress": "Update wird geladen…",
+        "update.hint.translocation": "FluxHID läuft von einem schreibgeschützten Ort. Nach /Programme verschieben und dann aktualisieren.",
+        "update.hint.notBundled": "Updates können nur aus der gebündelten App installiert werden.",
+        "update.hint.unwritable": "Der App-Ordner ist nicht beschreibbar. FluxHID nach /Programme verschieben und dann aktualisieren.",
+        "update.hint.homebrew": "Diese Kopie wird von Homebrew verwaltet. Verwende 'brew upgrade --cask fluxhid'."
     ]
 }

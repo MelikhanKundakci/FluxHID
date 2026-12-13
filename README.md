@@ -154,6 +154,14 @@ swift test --no-parallel            # CI uses serial tests (main-run-loop tests)
 swift run fluxhid-probe             # one-shot device dump
 ```
 
+The GitHub self-updater can be compiled out for an App Store variant (no
+updater code or UI in the binary):
+
+```bash
+APP_STORE=1 ./scripts/build-app.sh
+APP_STORE=1 swift build -c release -Xswiftc -DAPP_STORE
+```
+
 ## First run
 
 1. Grant **Accessibility** (System Settings → Privacy & Security → Accessibility) for anti-chatter, navigation, remaps, macros and scroll fixes.

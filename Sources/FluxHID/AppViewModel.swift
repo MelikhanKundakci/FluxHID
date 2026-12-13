@@ -66,9 +66,11 @@ final class AppViewModel: ObservableObject {
     @Published var testTypingText: String = ""
     @Published var statusBannerMessage: String?
 
-    /// Update check (auto at launch + hourly). Owned here so views badge it.
+#if !APP_STORE
+    /// Update check (daily auto-check + manual). Owned here so views badge it.
     let updateService = UpdateService()
     @Published private(set) var availableUpdateVersion: String?
+#endif
 
     private let settingsStore = SettingsStore()
     private let hidManager = FluxHIDManager()
@@ -109,12 +111,14 @@ final class AppViewModel: ObservableObject {
         inputStore.objectWillChange
             .sink { [weak self] _ in self?.objectWillChange.send() }
             .store(in: &updateCancellables)
-        updateService.checkNow(reason: "launch")
+#if !APP_STORE
+        updateService.checkOnLaunchIfDue()
         updateService.$availableUpdate
             .sink { [weak self] info in
                 self?.availableUpdateVersion = info?.version
             }
             .store(in: &updateCancellables)
+#endif
     }
 
     // MARK: - Localization Helpers

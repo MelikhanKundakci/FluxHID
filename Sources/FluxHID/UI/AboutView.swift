@@ -19,6 +19,9 @@ struct AboutView: View {
             VStack(alignment: .leading, spacing: 18) {
                 headerCard
                 linksCard
+#if !APP_STORE
+                updatesCard
+#endif
                 creditsCard
             }
             .padding(24)
@@ -69,6 +72,47 @@ struct AboutView: View {
             }
         }
     }
+
+#if !APP_STORE
+    private var updatesCard: some View {
+        FluxCard(title: viewModel.tr("update.checkNow"), symbol: "arrow.triangle.2.circlepath") {
+            HStack {
+                Text(viewModel.tr("update.currentVersion", viewModel.updateService.currentVersion))
+                    .font(.callout.monospaced())
+                    .foregroundStyle(.secondary)
+                Spacer()
+                if viewModel.updateService.isChecking {
+                    ProgressView()
+                        .controlSize(.small)
+                } else if let version = viewModel.availableUpdateVersion {
+                    Button(viewModel.tr("update.available", version)) {
+                        viewModel.updateService.isShowingUpdateSheet = true
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                } else {
+                    Button(viewModel.tr("update.checkNow")) {
+                        viewModel.updateService.checkNow(reason: "manual")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+            }
+
+            Toggle(viewModel.tr("update.autoCheck"), isOn: Binding(
+                get: { viewModel.updateService.autoCheckEnabled },
+                set: { viewModel.updateService.setAutoCheckEnabled($0) }
+            ))
+            .controlSize(.small)
+
+            if let errorKey = viewModel.updateService.lastError {
+                Text(viewModel.tr(errorKey))
+                    .font(.caption)
+                    .foregroundStyle(.red)
+            }
+        }
+    }
+#endif
 
     private var creditsCard: some View {
         FluxCard(title: viewModel.tr("about.credits"), symbol: "heart.fill") {

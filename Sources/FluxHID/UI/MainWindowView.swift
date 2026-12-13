@@ -57,13 +57,14 @@ struct MainWindowView: View {
             .navigationSplitViewColumnWidth(min: 205, ideal: 225, max: 250)
             .safeAreaInset(edge: .bottom) {
                 VStack(alignment: .leading, spacing: 10) {
+#if !APP_STORE
                     if let version = viewModel.availableUpdateVersion {
                         VStack(alignment: .leading, spacing: 6) {
                             Text(viewModel.tr("update.available", version))
                                 .font(.caption.weight(.semibold))
                             HStack(spacing: 6) {
                                 Button(viewModel.tr("update.install")) {
-                                    viewModel.updateService.installAvailableUpdate()
+                                    viewModel.updateService.isShowingUpdateSheet = true
                                 }
                                 .controlSize(.small)
                                 .disabled(viewModel.updateService.isInstalling)
@@ -82,6 +83,7 @@ struct MainWindowView: View {
                         .padding(8)
                         .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 8))
                     }
+#endif
 
                     Divider()
 
@@ -169,5 +171,13 @@ struct MainWindowView: View {
                 }
             }
         }
+#if !APP_STORE
+        .sheet(isPresented: Binding(
+            get: { viewModel.updateService.isShowingUpdateSheet },
+            set: { viewModel.updateService.isShowingUpdateSheet = $0 }
+        )) {
+            UpdateSheetView(viewModel: viewModel)
+        }
+#endif
     }
 }
