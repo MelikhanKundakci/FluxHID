@@ -320,8 +320,24 @@ public final class FluxHIDManager: @unchecked Sendable {
     // used for log strings is handed over through this lock-guarded box.
     private let _logLanguageBox = LanguageBox(.english)
 
+    /// Seconds since *any* user input (`~0` = `kCGAnyInputEventType`).
+    ///
+    /// Background polls are paused while the Mac is idle: they can wake
+    /// sleeping Bragi devices and, with two co-located 2.4 GHz receivers,
+    /// provoke repeated keyboard reconnects. Non-finite measurements are
+    /// treated as "idle forever" so a broken measurement never keeps a radio
+    /// awake.
+    private func secondsSinceUserInput() -> TimeInterval {
+        let seconds = CGEventSource.secondsSinceLastEventType(
+            .combinedSessionState,
+            eventType: CGEventType(rawValue: ~0)!
+        )
+        return seconds.isFinite ? seconds : .infinity
+    }
+
     private func trLog(_ key: String, _ args: CVarArg...) -> String {
-        L10n.tr(key, lang: _logLanguageBox.value, args)
+        let format = L10n.tr(key, lang: _logLanguageBox.value)
+        return String(format: format, arguments: args)
     }
     private var sleepObserver: NSObjectProtocol?
     private var wakeObserver: NSObjectProtocol?
@@ -1208,8 +1224,9 @@ public final class FluxHIDManager: @unchecked Sendable {
         let timer = DispatchSource.makeTimerSource(queue: workQueue)
         timer.schedule(deadline: .now() + .seconds(intervalSeconds), repeating: .seconds(intervalSeconds))
         timer.setEventHandler { [weak self] in
-            self?.probeAllChannels(fullMetadata: false)
-            self?.scheduleMatchedDeviceReenumeration()
+            guard let self, self.secondsSinceUserInput() < 300 else { return }
+            self.probeAllChannels(fullMetadata: false)
+            self.scheduleMatchedDeviceReenumeration()
         }
         timer.resume()
         pollTimer = timer
@@ -1218,9 +1235,10 @@ public final class FluxHIDManager: @unchecked Sendable {
     private func startLogitechProbeTimer() {
         logitechProbeTimer?.cancel()
         let timer = DispatchSource.makeTimerSource(queue: logitechQueue)
-        timer.schedule(deadline: .now() + .seconds(2), repeating: .seconds(60))
+        timer.schedule(deadline: .now() + .seconds(2), repeating: .seconds(120))
         timer.setEventHandler { [weak self] in
-            self?.probeLogitechSessions()
+            guard let self, self.secondsSinceUserInput() < 300 else { return }
+            self.probeLogitechSessions()
         }
         timer.resume()
         logitechProbeTimer = timer
@@ -1396,7 +1414,7 @@ public final class FluxHIDManager: @unchecked Sendable {
         bragiKeepAliveTimer?.cancel()
         keepAliveWasSuspended = false
         let timer = DispatchSource.makeTimerSource(queue: workQueue)
-        timer.schedule(deadline: .now() + .seconds(5), repeating: .seconds(15))
+        timer.schedule(deadline: .now() + .seconds(5), repeating: .seconds(20))
         timer.setEventHandler { [weak self] in
             guard let self else { return }
             // Keep-alive packets exist for hands-on use (vendor buttons need
@@ -1431,7 +1449,7 @@ public final class FluxHIDManager: @unchecked Sendable {
         let displayAsleep = displayIsAsleep
         channelsLock.unlock()
         guard !displayAsleep else { return false }
-        return Self.secondsSinceLastUserInput() <= Self.idleSuspendSeconds
+        return secondsSinceUserInput() <= Self.idleSuspendSeconds
     }
 
     /// Keep-alive was silent long enough for the firmware to fall back to
@@ -1498,12 +1516,13 @@ public final class FluxHIDManager: @unchecked Sendable {
     private func startSmartShiftSyncTimer() {
         smartShiftSyncTimer?.cancel()
         let timer = DispatchSource.makeTimerSource(queue: logitechQueue)
-        timer.schedule(deadline: .now() + .seconds(2), repeating: .seconds(2))
+        timer.schedule(deadline: .now() + .seconds(5), repeating: .seconds(5))
         timer.setEventHandler { [weak self] in
             guard let self else { return }
             // SmartShift is a preference nobody changes while away from the
-            // keyboard; polling it every 2 s only woke the mouse's radio.
-            guard Self.secondsSinceLastUserInput() <= 120 else { return }
+            // keyboard; polling it every few seconds only woke the mouse's
+            // radio.
+            guard self.secondsSinceUserInput() <= 120 else { return }
             self.channelsLock.lock()
             let devices = self.currentDevices.filter {
                 $0.protocolKind == .hidpp && $0.capabilities.supportsSmartShift
@@ -1591,7 +1610,7 @@ public final class FluxHIDManager: @unchecked Sendable {
         channelsLock.unlock()
         return dpiSyncCadence.interval(
             isAppActive: Self.isAppFrontmost(),
-            secondsSinceUserInput: Self.secondsSinceLastUserInput(),
+            secondsSinceUserInput: self.secondsSinceUserInput(),
             isDisplayAwake: !displayAsleep
         )
     }
@@ -1599,19 +1618,6 @@ public final class FluxHIDManager: @unchecked Sendable {
     private static func isAppFrontmost() -> Bool {
         guard let frontmost = NSWorkspace.shared.frontmostApplication else { return false }
         return frontmost.processIdentifier == ProcessInfo.processInfo.processIdentifier
-    }
-
-    /// Seconds since the last mouse/keyboard input, measured through
-    /// CoreGraphics session state (no event tap, no AppKit, no HID I/O).
-    private static func secondsSinceLastUserInput() -> TimeInterval {
-        let state = CGEventSourceStateID.combinedSessionState
-        let samples = [
-            CGEventSource.secondsSinceLastEventType(state, eventType: .mouseMoved),
-            CGEventSource.secondsSinceLastEventType(state, eventType: .leftMouseDown),
-            CGEventSource.secondsSinceLastEventType(state, eventType: .scrollWheel),
-            CGEventSource.secondsSinceLastEventType(state, eventType: .keyDown)
-        ]
-        return samples.filter { $0.isFinite }.min() ?? .infinity
     }
 
     private func scheduleFastMouseDPIProbe(groupKey: String) {
@@ -2443,7 +2449,7 @@ public final class FluxHIDManager: @unchecked Sendable {
         let displayAsleep = displayIsAsleep
         channelsLock.unlock()
         guard !displayAsleep else { return false }
-        return Self.secondsSinceLastUserInput() <= dpiSyncCadence.suspendAfter
+        return secondsSinceUserInput() <= dpiSyncCadence.suspendAfter
     }
 
     private func handleVendorButtonMask(groupKey: String, childId: UInt8, bitmask: UInt32) {

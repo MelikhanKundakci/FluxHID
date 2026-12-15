@@ -220,6 +220,32 @@ struct MenuBarView: View {
                 .frame(maxWidth: 165)
             }
 
+#if !APP_STORE
+            HStack(spacing: 8) {
+                Toggle(viewModel.tr("update.autoCheck"), isOn: Binding(
+                    get: { viewModel.updateService.autoCheckEnabled },
+                    set: { viewModel.updateService.setAutoCheckEnabled($0) }
+                ))
+                .toggleStyle(.switch)
+                .controlSize(.mini)
+                Spacer()
+                if viewModel.availableUpdateVersion != nil {
+                    Button(viewModel.tr("update.install")) {
+                        viewModel.updateService.isShowingUpdateSheet = true
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.mini)
+                } else {
+                    Button(viewModel.tr("update.checkNow")) {
+                        viewModel.updateService.checkNow(reason: "manual")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                    .disabled(viewModel.updateService.isChecking)
+                }
+            }
+#endif
+
             Divider()
 
             HStack {
@@ -249,6 +275,14 @@ struct MenuBarView: View {
         }
         .padding(14)
         .frame(width: 345)
+#if !APP_STORE
+        .sheet(isPresented: Binding(
+            get: { viewModel.updateService.isShowingUpdateSheet },
+            set: { viewModel.updateService.isShowingUpdateSheet = $0 }
+        )) {
+            UpdateSheetView(viewModel: viewModel)
+        }
+#endif
     }
 
     private var header: some View {

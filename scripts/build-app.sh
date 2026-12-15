@@ -21,6 +21,15 @@ mkdir -p "$MACOS_DIR" "$RESOURCES_DIR"
 
 EXTRA="${SWIFT_BUILD_FLAGS:-}"
 
+# APP_STORE=1 builds the App Store variant. The GitHub self-updater
+# (Sources/FluxHIDCore/Update/UpdateChecker.swift, Sources/FluxHID/UpdateService.swift
+# and the update UI) is compiled out via -DAPP_STORE, so this build contains
+# zero updater code or UI.
+if [[ "${APP_STORE:-}" == "1" ]]; then
+    EXTRA="$EXTRA -Xswiftc -DAPP_STORE"
+    echo "APP_STORE=1: excluding the self-updater from this build"
+fi
+
 # Central version source (Phase 0): FLUXHID_VERSION env wins, then git tag at
 # HEAD, then the nearest v* tag, then a fallback. BUILD_NUMBER is the commit
 # count (monotonic, never reused) unless FLUXHID_BUILD_NUMBER is set.
@@ -31,7 +40,7 @@ elif git describe --tags --exact-match >/dev/null 2>&1; then
 elif git describe --tags >/dev/null 2>&1; then
     VERSION="$(git describe --tags | sed -E 's/^v([0-9]+\.[0-9]+\.[0-9]+).*/\1/')"
 else
-    VERSION="1.0.2"
+    VERSION="1.1.0"
 fi
 BUILD_NUMBER="${FLUXHID_BUILD_NUMBER:-$(git rev-list --count HEAD 2>/dev/null || echo 3)}"
 echo "FluxHID version ${VERSION} (build ${BUILD_NUMBER})"

@@ -17,3 +17,7 @@ Solaar, libratbag, Logitech public HID++ material). No third-party
 source code is included. Corsair, Logitech and Razer are trademarks of
 their respective owners; FluxHID is not affiliated with or endorsed by
 them.
+
+Source code is licensed under MPL-2.0. The application name, icon, and
+branding assets remain the property of the author and may not be used
+to redistribute modified or unmodified builds on app stores.
