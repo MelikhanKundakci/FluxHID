@@ -6,3 +6,4 @@ dist/
 DerivedData/
 *.xcworkspace
 *.xcuserstate
+.ghcache/
