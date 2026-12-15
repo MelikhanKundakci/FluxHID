@@ -1,14 +1,14 @@
 # Changelog
 
-## Unreleased
+## [1.1.0] - 2026-12-15
 
 Gaming-session bugfix release. Fixes the three symptoms reported on a
 K65 PLUS Wireless + Ironclaw WL SE setup: keyboard ghost/missing
 keystrokes, side-button latency and missed presses, and a wireless
 keyboard draining faster than it should.
 
-These changes supersede the 1.1.0 "Idle stability" tuning with an
-adaptive, display-aware implementation (see below).
+The input and battery work below also supersedes the earlier
+idle-stability tuning with an adaptive, display-aware implementation.
 
 ### Input path: latency, ghost keystrokes, lost keystrokes
 - The `CGEventTap` now runs on its own high-priority thread instead of
@@ -169,7 +169,6 @@ adaptive, display-aware implementation (see below).
   settings snapshot/restore, the telemetry accounting, the profile↔hardware
   sync decisions, the mouse attribution fallback, the battery trend maths,
   the menu-bar setting and the diagnostics report).
-## [1.1.0] - 2026-12-13
 
 ### 1-click updater (excluded from App Store builds)
 - The GitHub release updater is upgraded to a proper self-updater: version and
@@ -196,7 +195,7 @@ adaptive, display-aware implementation (see below).
   surgically (comments, `livecheck`, `caveats`, `zap` preserved) after
   cross-checking the ZIP against its published SHA256.
 
-### Idle stability
+### Idle stability (superseded by the adaptive work above)
 - Reduce background HID traffic and pause it while the Mac is idle:
   DPI sync is now 10 s (was 2 s), SmartShift 5 s (was 2 s), keep-alive
   20 s (was 15 s), Bragi/Logitech probes 120 s (was 60 s). While idle,

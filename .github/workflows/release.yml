@@ -12,8 +12,9 @@ name: Release
 # skipped; only the tap sync runs).
 #
 # Required secret (only for the cask auto-update job):
-#   HOMEBREW_TAP_TOKEN — Fine-Grained PAT with Contents: Read and write on
-#   MelikhanKundakci/homebrew-tap. Without it the tap job is skipped cleanly.
+#   HOMEBREW_TAP_TOKEN (or the legacy HOMEBREW_TAP_PAT) — Fine-Grained PAT
+#   with Contents: Read and write on MelikhanKundakci/homebrew-tap. Without
+#   either the tap job is skipped cleanly.
 
 on:
   push:
@@ -106,7 +107,9 @@ jobs:
 
   # --- Homebrew cask sync (stable releases + manual dispatch) --------------
   #
-  # Tap sync uses a shared Fine-Grained PAT, stored as HOMEBREW_TAP_TOKEN,
+  # Tap sync uses a shared Fine-Grained PAT, stored as HOMEBREW_TAP_TOKEN
+  # (HOMEBREW_TAP_PAT is accepted as a fallback so existing setups keep
+  # working),
   # scoped to MelikhanKundakci/homebrew-tap (Contents: Read and write).
   # The same token is also usable to sync other shared tap automation.
   #
@@ -138,10 +141,10 @@ jobs:
       - name: Check HOMEBREW_TAP_TOKEN
         id: token
         env:
-          TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN || secrets.HOMEBREW_TAP_PAT }}
         run: |
           if [[ -z "${TOKEN}" ]]; then
-            echo "::warning::HOMEBREW_TAP_TOKEN is not set; skipping homebrew-tap sync."
+            echo "::warning::Neither HOMEBREW_TAP_TOKEN nor HOMEBREW_TAP_PAT is set; skipping homebrew-tap sync."
             echo "present=false" >> "$GITHUB_OUTPUT"
           else
             echo "present=true" >> "$GITHUB_OUTPUT"
@@ -209,7 +212,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: MelikhanKundakci/homebrew-tap
-          token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          token: ${{ secrets.HOMEBREW_TAP_TOKEN || secrets.HOMEBREW_TAP_PAT }}
           path: homebrew-tap
 
       - name: Update cask version + sha256 (surgical)
