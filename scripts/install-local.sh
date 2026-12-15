@@ -58,7 +58,7 @@ for _ in $(seq 1 50); do
     sleep 0.1
 done
 
-echo "▶ Installing to $APP_DST…"
+echo "▶ Installing to ${APP_DST}…"
 rm -rf "$APP_DST"
 cp -R "$APP_SRC" "$APP_DST"
 
