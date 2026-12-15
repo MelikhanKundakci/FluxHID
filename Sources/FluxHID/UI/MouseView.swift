@@ -118,6 +118,7 @@ struct MouseView: View {
                                 .pickerStyle(.segmented)
                                 .frame(maxWidth: 340)
                             }
+                            pollingRateMismatchHint(mouse: mouse)
                         }
 
                         if mouse.capabilities.supportsAngleSnapping {
@@ -413,6 +414,36 @@ struct MouseView: View {
 
     private var bindingDeviceKey: String? { selectedMouse?.dongleKey }
 
+    /// 125 Hz costs ~8 ms of input latency versus ~1 ms at 1000 Hz — the
+    /// single most common cause of "my mouse feels laggy" that has nothing
+    /// to do with the app. Shown as advice, never forced: on a wireless
+    /// mouse the high rate is a battery trade-off.
+    @ViewBuilder
+    private func pollingRateMismatchHint(mouse: PeripheralState) -> some View {
+        let preferred = viewModel.activeProfile.preferredPollingRate
+        if DeviceProfileSync.pollingRateMismatch(deviceRate: mouse.pollingRate, preferred: preferred) {
+            HStack(spacing: 6) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.orange)
+                Text(viewModel.tr("mouse.pollingMismatch",
+                                  mouse.pollingRate?.shortLabel ?? "—",
+                                  preferred.shortLabel))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                // Some firmware locks the report rate (wireless receivers);
+                // showing a button that cannot work would be a lie.
+                if !mouse.capabilities.pollingRateReadOnly {
+                    Button(viewModel.tr("mouse.pollingApply")) {
+                        viewModel.setPollingRate(preferred, for: mouse)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+            }
+        }
+    }
+
     private func binding(for buttonNumber: Int) -> MouseButtonBinding {
         viewModel.activeProfile.binding(forMouseButton: buttonNumber, deviceKey: bindingDeviceKey)
     }
@@ -459,6 +490,18 @@ struct MouseView: View {
                         Label(viewModel.tr("mouse.addButtonMenu"), systemImage: "plus")
                     }
                     .controlSize(.small)
+
+                    // One click for the most common gaming complaint: a game
+                    // never sees mouse4/mouse5 while FluxHID maps them to
+                    // Back/Forward, so they feel dead in-game.
+                    Button {
+                        viewModel.passSideButtonsThroughToGames(for: selectedMouse)
+                    } label: {
+                        Label(viewModel.tr("mouse.sideButtonsPassthrough"), systemImage: "gamecontroller")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .help(viewModel.tr("mouse.sideButtonsPassthroughHint"))
                 }
             }
         ) {

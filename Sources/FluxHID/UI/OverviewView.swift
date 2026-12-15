@@ -41,6 +41,7 @@ struct OverviewView: View {
     }
 
     private var headerSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
         HStack {
             VStack(alignment: .leading, spacing: 4) {
                 Text(viewModel.tr("overview.title"))
@@ -50,11 +51,34 @@ struct OverviewView: View {
                     .foregroundStyle(.secondary)
             }
             Spacer()
+            Toggle(viewModel.tr("overview.menuBarOnly"), isOn: Binding(
+                get: { viewModel.settings.menuBarOnly },
+                set: { viewModel.settings.menuBarOnly = $0 }
+            ))
+            .toggleStyle(.switch)
+            .help(viewModel.tr("overview.menuBarOnlyHint"))
             Toggle(viewModel.tr("overview.launchAtLogin"), isOn: Binding(
                 get: { viewModel.settings.launchAtLogin },
                 set: { viewModel.updateLaunchAtLogin($0) }
             ))
             .toggleStyle(.switch)
+        }
+
+        if viewModel.launchAtLoginNeedsApproval {
+            HStack(spacing: 8) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.orange)
+                Text(viewModel.tr("overview.launchAtLoginNotActive"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button(viewModel.tr("overview.openLoginItems")) {
+                    viewModel.openLoginItemsSettings()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
+        }
         }
     }
 
@@ -137,6 +161,22 @@ struct OverviewView: View {
         .padding(14)
         .background(.blue.opacity(0.10), in: RoundedRectangle(cornerRadius: 12))
         .overlay(RoundedRectangle(cornerRadius: 12).stroke(.blue.opacity(0.30), lineWidth: 1))
+    }
+
+    /// "≈ 4.2 %/h · ~12 h left" — the number that answers "does my battery
+    /// drain faster than it should?".
+    private func batteryDrainLabel(_ percentPerHour: Double, percent: Int) -> String {
+        let rate = viewModel.tr("overview.batteryDrainRate", String(format: "%.1f", percentPerHour))
+        guard let hours = BatteryTrend.estimatedRemainingHours(
+            currentPercent: percent,
+            drainPercentPerHour: percentPerHour
+        ) else {
+            return rate
+        }
+        let remaining = hours >= 48
+            ? viewModel.tr("overview.batteryRemaining", 48)
+            : viewModel.tr("overview.batteryRemaining", Int(hours.rounded()))
+        return "\(rate) · \(remaining)"
     }
 
     private func lowBatteryBanner(_ deviceInfo: String) -> some View {
@@ -248,6 +288,16 @@ struct OverviewView: View {
                                 Image(systemName: "bolt.fill")
                                     .foregroundStyle(.green)
                             }
+                        }
+                    }
+                    if let analysis = BatteryTrend.analyze(viewModel.batterySamples(for: device)),
+                       analysis.direction == .draining {
+                        GridRow {
+                            Text(viewModel.tr("overview.batteryDrain"))
+                                .foregroundStyle(.secondary)
+                            Text(batteryDrainLabel(analysis.percentPerHour, percent: bat))
+                                .font(.callout)
+                                .foregroundStyle(.secondary)
                         }
                     }
                 }

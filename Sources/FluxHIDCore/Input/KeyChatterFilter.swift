@@ -39,8 +39,20 @@ public final class KeyChatterFilter: @unchecked Sendable {
         var recentEvents: [ChatterEvent] = []
         var keyStats: [UInt16: KeyChatterStat] = [:]
         var lastKeyDownNs: [UInt16: UInt64] = [:]
+        /// Timestamp of the most recent *tracked* event (down or up) per key.
+        var lastEventNs: [UInt16: UInt64] = [:]
+        /// Whether that most recent event was a key-down.
+        var lastEventWasDown: [UInt16: Bool] = [:]
         var pendingBlocks: [PendingBlock] = []
     }
+
+    /// Window used for the "down → up → down" bounce pattern. A key-down
+    /// that follows the release of the same key within this window cannot be
+    /// a deliberate second press (30 ms ≈ 33 presses/second on one key), so
+    /// it is chatter. Kept separate from the double-down threshold because
+    /// the release edge is measured from a different anchor and a too-wide
+    /// window would start eating deliberate fast re-presses.
+    public static let releaseBounceWindowMs: Double = 30.0
 
     private let lock = OSAllocatedUnfairLock<State>(initialState: State())
 
@@ -87,7 +99,17 @@ public final class KeyChatterFilter: @unchecked Sendable {
         isKeyDown: Bool
     ) -> KeyChatterDecision {
         lock.withLock { state in
-            guard state.isEnabled, isKeyDown, !isAutoRepeat else {
+            guard state.isEnabled, !isAutoRepeat else {
+                return .allow
+            }
+
+            guard isKeyDown else {
+                // Releases are never blocked, but they are the anchor for
+                // bounce detection: a duplicate report that lands *after*
+                // the release (down, up, down) is the most common chatter
+                // shape and was previously invisible to this filter.
+                state.lastEventNs[keyCode] = timestampNs
+                state.lastEventWasDown[keyCode] = false
                 return .allow
             }
 
@@ -96,12 +118,17 @@ public final class KeyChatterFilter: @unchecked Sendable {
 
             guard thresholdNs > 0 else {
                 state.lastKeyDownNs[keyCode] = timestampNs
+                state.lastEventNs[keyCode] = timestampNs
+                state.lastEventWasDown[keyCode] = true
                 return .allow
             }
 
-            if let previousNs = state.lastKeyDownNs[keyCode], timestampNs >= previousNs {
+            let bounceNs = min(thresholdNs, UInt64(Self.releaseBounceWindowMs * 1_000_000.0))
+            if let previousNs = state.lastEventNs[keyCode], timestampNs >= previousNs {
                 let deltaNs = timestampNs - previousNs
-                if deltaNs < thresholdNs {
+                let wasDown = state.lastEventWasDown[keyCode] ?? false
+                let limitNs = wasDown ? thresholdNs : bounceNs
+                if deltaNs < limitNs {
                     let intervalMs = Double(deltaNs) / 1_000_000.0
                     // Hot path: enqueue only; stats materialize off-tap.
                     state.pendingBlocks.append(PendingBlock(keyCode: keyCode, intervalMs: intervalMs))
@@ -113,6 +140,8 @@ public final class KeyChatterFilter: @unchecked Sendable {
             }
 
             state.lastKeyDownNs[keyCode] = timestampNs
+            state.lastEventNs[keyCode] = timestampNs
+            state.lastEventWasDown[keyCode] = true
             return .allow
         }
     }
@@ -139,6 +168,8 @@ public final class KeyChatterFilter: @unchecked Sendable {
             state.recentEvents.removeAll()
             state.keyStats.removeAll()
             state.lastKeyDownNs.removeAll()
+            state.lastEventNs.removeAll()
+            state.lastEventWasDown.removeAll()
             state.pendingBlocks.removeAll()
         }
     }

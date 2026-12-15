@@ -341,6 +341,11 @@ public struct DeviceProfile: Codable, Equatable, Identifiable, Sendable {
     public var deviceVendorButtonBindings: [String: [String: MouseButtonBinding]]
     public var deviceThumbwheelEnabled: [String: Bool]
     public var deviceThumbwheelTapBindings: [String: MouseButtonBinding]
+    /// Per-device firmware sleep timeout in minutes, keyed by
+    /// `PeripheralState.profileKey` (`0` = never sleep). This is the only
+    /// battery setting that lives in the device itself, so it has to survive
+    /// restarts — otherwise the firmware default comes back on every launch.
+    public var deviceSleepTimeoutMinutes: [String: Int]
 
     // Keyboard
     public var antiChatterEnabled: Bool
@@ -379,6 +384,7 @@ public struct DeviceProfile: Codable, Equatable, Identifiable, Sendable {
         case deviceVendorButtonBindings
         case deviceThumbwheelEnabled
         case deviceThumbwheelTapBindings
+        case deviceSleepTimeoutMinutes
         case antiChatterEnabled
         case debounceThresholdMs
         case perKeyDebounceMs
@@ -414,6 +420,7 @@ public struct DeviceProfile: Codable, Equatable, Identifiable, Sendable {
         deviceVendorButtonBindings: [String: [String: MouseButtonBinding]] = [:],
         deviceThumbwheelEnabled: [String: Bool] = [:],
         deviceThumbwheelTapBindings: [String: MouseButtonBinding] = [:],
+        deviceSleepTimeoutMinutes: [String: Int] = [:],
         antiChatterEnabled: Bool = true,
         debounceThresholdMs: Double = 40.0,
         perKeyDebounceMs: [UInt16: Double] = [:],
@@ -447,6 +454,7 @@ public struct DeviceProfile: Codable, Equatable, Identifiable, Sendable {
         self.deviceVendorButtonBindings = deviceVendorButtonBindings
         self.deviceThumbwheelEnabled = deviceThumbwheelEnabled
         self.deviceThumbwheelTapBindings = deviceThumbwheelTapBindings
+        self.deviceSleepTimeoutMinutes = deviceSleepTimeoutMinutes
         self.antiChatterEnabled = antiChatterEnabled
         self.debounceThresholdMs = debounceThresholdMs
         self.perKeyDebounceMs = perKeyDebounceMs
@@ -488,6 +496,7 @@ public struct DeviceProfile: Codable, Equatable, Identifiable, Sendable {
         self.deviceVendorButtonBindings = try container.decodeIfPresent([String: [String: MouseButtonBinding]].self, forKey: .deviceVendorButtonBindings) ?? [:]
         self.deviceThumbwheelEnabled = try container.decodeIfPresent([String: Bool].self, forKey: .deviceThumbwheelEnabled) ?? [:]
         self.deviceThumbwheelTapBindings = try container.decodeIfPresent([String: MouseButtonBinding].self, forKey: .deviceThumbwheelTapBindings) ?? [:]
+        self.deviceSleepTimeoutMinutes = try container.decodeIfPresent([String: Int].self, forKey: .deviceSleepTimeoutMinutes) ?? [:]
         self.antiChatterEnabled = try container.decodeIfPresent(Bool.self, forKey: .antiChatterEnabled) ?? true
         self.debounceThresholdMs = try container.decodeIfPresent(Double.self, forKey: .debounceThresholdMs) ?? 40.0
         self.perKeyDebounceMs = try container.decodeIfPresent([UInt16: Double].self, forKey: .perKeyDebounceMs) ?? [:]
@@ -516,6 +525,21 @@ public struct DeviceProfile: Codable, Equatable, Identifiable, Sendable {
     public mutating func setDPIStages(_ stages: [DPIStageConfig], forKey key: String) {
         guard !stages.isEmpty else { return }
         deviceDPIStages[key] = stages
+    }
+
+    /// Persisted firmware sleep timeout for a device (`nil` = never set, so
+    /// the firmware default stays untouched).
+    public func sleepTimeoutMinutes(forKey key: String?) -> Int? {
+        guard let key else { return nil }
+        return deviceSleepTimeoutMinutes[key]
+    }
+
+    public mutating func setSleepTimeoutMinutes(_ minutes: Int?, forKey key: String) {
+        if let minutes {
+            deviceSleepTimeoutMinutes[key] = minutes
+        } else {
+            deviceSleepTimeoutMinutes.removeValue(forKey: key)
+        }
     }
 
     public func binding(forMouseButton buttonNumber: Int) -> MouseButtonBinding {
@@ -686,6 +710,11 @@ public struct DeviceProfile: Codable, Equatable, Identifiable, Sendable {
             }
             deviceDPIStages[key] = stages
         }
+        for key in deviceSleepTimeoutMinutes.keys {
+            if let value = deviceSleepTimeoutMinutes[key] {
+                deviceSleepTimeoutMinutes[key] = min(120, max(0, value))
+            }
+        }
     }
 
     public static func defaultStarterProfiles() -> [DeviceProfile] {
@@ -715,5 +744,44 @@ public struct DeviceProfile: Codable, Equatable, Identifiable, Sendable {
             rgb: RGBConfig(effect: .solid, primaryColorHex: "#FFE4B5", secondaryColorHex: "#00D4FF", brightnessPercent: 45, speed: 1.0)
         )
         return [def, gaming, work]
+    }
+}
+
+/// Pure decisions for keeping the active profile and the attached hardware
+/// in sync after a cold start.
+///
+/// Device-side settings (DPI, polling rate) live in the device, while the
+/// profile is what the UI shows. When they diverge the UI lies — but blindly
+/// re-writing the profile value on every launch is worse: it would reset a
+/// deliberate device-side choice. So the manager only writes when there is a
+/// real mismatch, and the polling-rate case is surfaced instead of forced
+/// (1000 Hz on a wireless mouse is a battery decision, not a bug).
+public enum DeviceProfileSync {
+    /// Stage index whose profile DPI should be re-applied, or `nil` when the
+    /// device already reports the expected values (no write, no mode switch).
+    public static func dpiStageToReassert(
+        device: PeripheralState,
+        stages: [DPIStageConfig]
+    ) -> Int? {
+        guard device.capabilities.supportsDPI, !stages.isEmpty, let currentX = device.dpiX else {
+            return nil
+        }
+        let index = min(max(0, device.activeDpiStage ?? 0), stages.count - 1)
+        let stage = stages[index]
+        let expectedY = stage.linkXY ? stage.dpiX : stage.dpiY
+        let currentY = device.dpiY ?? currentX
+        guard currentX != stage.dpiX || currentY != expectedY else { return nil }
+        return index
+    }
+
+    /// `true` when the hardware reports a polling rate other than the one the
+    /// profile asks for. Input latency is directly tied to this (125 Hz =
+    /// 8 ms, 1000 Hz = 1 ms), so it is worth showing — but not worth forcing.
+    public static func pollingRateMismatch(
+        deviceRate: PollingRate?,
+        preferred: PollingRate
+    ) -> Bool {
+        guard let deviceRate else { return false }
+        return deviceRate != preferred
     }
 }

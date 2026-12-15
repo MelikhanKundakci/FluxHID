@@ -28,6 +28,11 @@ final class AppViewModel: ObservableObject {
     var connectionEvents: [ConnectionEvent] { deviceStore.connectionEvents }
     var lowBatteryBannerDevice: String? { deviceStore.lowBatteryBannerDevice }
 
+    /// In-memory battery history for the drain-rate estimate.
+    func batterySamples(for device: PeripheralState) -> [BatterySample] {
+        deviceStore.batterySamples(for: device)
+    }
+
     // Single writable truth. didSet captures the previous value and routes
     // through commit(old:) (Phase 4c-2): the diff decides which engines
     // actually need a push, instead of the old firehose.
@@ -36,6 +41,10 @@ final class AppViewModel: ObservableObject {
     /// Name of the mouse FluxHID attributed the last standard button press
     /// to (shown in the Mouse tab for verification).
     @Published var lastObservedMouseDeviceName: String?
+    /// Pointer acceleration/sensitivity state, refreshed with the telemetry
+    /// (reading the global preference domain on every SwiftUI render would
+    /// be wasteful).
+    @Published private(set) var pointerStatus: PointerSettingsStatus?
 
     @Published var settings: AppSettings {
         didSet {
@@ -48,6 +57,7 @@ final class AppViewModel: ObservableObject {
     var hasAccessibilityPermission: Bool { inputStore.hasAccessibilityPermission }
     var isEventTapActive: Bool { inputStore.isEventTapActive }
     var blockedChatterCount: Int { inputStore.blockedChatterCount }
+    var tapTelemetry: TapTelemetry { inputStore.telemetry }
     var recentChatterEvents: [ChatterEvent] { inputStore.recentChatterEvents }
     var keyStats: [KeyChatterStat] { inputStore.keyStats }
     var lastObservedMouseButton: Int64? {
@@ -85,7 +95,14 @@ final class AppViewModel: ObservableObject {
     private var lowBatteryAlertedIDs: Set<String> = []
     private var lastAppliedMouseAccel: Bool?
     private var lastAppliedMouseSens: Double?
+    /// Device ids whose firmware sleep timeout was already pushed this
+    /// session (pruned to attached devices on every device update).
+    private var appliedSleepTimeoutKeys: Set<String> = []
+    /// Devices whose active-profile settings were already re-asserted after
+    /// this launch (pruned to attached devices, so a reconnect re-applies).
+    private var profileSyncedDeviceIDs: Set<String> = []
     private var isCheckingICUE = false
+    private var lastICUECheck: Date = .distantPast
     private var updateCancellables = Set<AnyCancellable>()
 
     init() {
@@ -257,14 +274,19 @@ final class AppViewModel: ObservableObject {
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.deviceStore.apply(devices: updated)
+                self.deviceStore.recordBatterySamples(for: updated)
                 let ids = Set(updated.map(\.id))
                 if !self.knownDeviceIDs.isEmpty && !ids.subtracting(self.knownDeviceIDs).isEmpty {
                     self.inputInterceptor.suppressMouseButtons(for: 2.5)
                 }
                 self.knownDeviceIDs = ids
+                self.appliedSleepTimeoutKeys.formIntersection(ids)
+                self.profileSyncedDeviceIDs.formIntersection(ids)
                 self.migrateLegacyVendorBindings(for: updated)
                 self.syncThumbwheel(for: updated)
                 self.flushPendingHardwareIfNeeded()
+                self.applyStoredSleepTimeouts(for: updated)
+                self.syncActiveProfileOnAttach(for: updated)
                 self.ensureDefaultMenuBarSelection(for: updated)
                 self.checkLowBattery(devices: updated)
             }
@@ -361,11 +383,17 @@ final class AppViewModel: ObservableObject {
             sensitivity: activeProfile.mouseSensitivity
         )
         refreshSystemStatus()
+        refreshDiagnostics()
+        reconcileLaunchAtLoginOnLaunch()
 
         monitorTimer = Timer.scheduledTimer(withTimeInterval: 5.0, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 self?.refreshAccessibilityQuick()
-                self?.refreshICUEAsync()
+                // Scanning the process table (`/bin/ps`) every 5 s was pure
+                // background churn while gaming; the iCUE conflict status
+                // cannot change faster than this.
+                self?.refreshICUEAsyncIfDue()
+                self?.refreshDiagnostics()
             }
         }
 
@@ -378,6 +406,7 @@ final class AppViewModel: ObservableObject {
         ) { [weak self] _ in
             Task { @MainActor in
                 self?.refreshAccessibilityQuick()
+                self?.refreshLaunchAtLoginStatus()
             }
         }
 
@@ -399,6 +428,11 @@ final class AppViewModel: ObservableObject {
         monitorTimer = nil
         saveWorkItem?.cancel()
         try? settingsStore.save(settings)
+
+        // The pointer keys live in the global preference domain and would
+        // outlive the app (they survive reboots). Put the user's originals
+        // back while we still can — that is the whole point of snapshotting.
+        _ = MouseAccelerationController.restoreOriginals()
 
         if let obs = frontAppObserver {
             NSWorkspace.shared.notificationCenter.removeObserver(obs)
@@ -423,7 +457,7 @@ final class AppViewModel: ObservableObject {
 
     func refreshSystemStatus() {
         refreshAccessibilityQuick()
-        refreshICUEAsync()
+        refreshICUEAsyncIfDue(force: true)
     }
 
     private func refreshAccessibilityQuick() {
@@ -447,6 +481,13 @@ final class AppViewModel: ObservableObject {
                 )
             )
         }
+    }
+
+    /// Rate limits the process-table scan behind the iCUE conflict badge.
+    private func refreshICUEAsyncIfDue(force: Bool = false) {
+        guard force || Date().timeIntervalSince(lastICUECheck) >= 60 else { return }
+        lastICUECheck = Date()
+        refreshICUEAsync()
     }
 
     private func refreshICUEAsync() {
@@ -480,6 +521,7 @@ final class AppViewModel: ObservableObject {
         // change — see mutateActiveProfile note).
         inputInterceptor.pushSnapshot(settings.activeProfile, macros: settings.macros)
         pushDesiredHardware(profile, force: true)
+        applyStoredSleepTimeouts(for: devices, force: true)
         deviceStore.appendEvent(
             ConnectionEvent(deviceName: profile.name, kind: .info, detail: tr("log.profileActivated"))
         )
@@ -624,7 +666,9 @@ final class AppViewModel: ObservableObject {
         let report = DiagnosticsFormatter.markdownReport(
             devices: devices,
             hubWarnings: hubWarnings,
-            icueStatus: icueStatus
+            icueStatus: icueStatus,
+            inputTelemetry: inputInterceptor.tapTelemetry(),
+            pointerStatus: MouseAccelerationController.status()
         )
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(report, forType: .string)
@@ -742,7 +786,71 @@ final class AppViewModel: ObservableObject {
     }
 
     func setSleepTimeout(minutes: Int, for device: PeripheralState) {
+        // Persist per device: the firmware value is the only battery setting
+        // that lives in the device itself, and without this it reverted to
+        // the firmware default on every restart.
+        mutateActiveProfile { $0.setSleepTimeoutMinutes(minutes, forKey: device.profileKey) }
+        appliedSleepTimeoutKeys.insert(device.id)
         hidManager.setSleepTimeout(device: device, minutes: minutes)
+    }
+
+    /// Persisted sleep timeout for the picker (`nil` = never configured).
+    func sleepTimeoutMinutes(for device: PeripheralState) -> Int? {
+        activeProfile.sleepTimeoutMinutes(forKey: device.profileKey)
+    }
+
+    /// Pushes the stored firmware sleep timeout once per device, and again
+    /// after a profile switch. Devices drop the value when they power-cycle,
+    /// so a reconnect re-applies it (`appliedSleepTimeoutKeys` is pruned to
+    /// the currently attached ids).
+    private func applyStoredSleepTimeouts(for devices: [PeripheralState], force: Bool = false) {
+        for device in devices where device.capabilities.supportsSleepTimer {
+            guard force || !appliedSleepTimeoutKeys.contains(device.id) else { continue }
+            guard let minutes = activeProfile.sleepTimeoutMinutes(forKey: device.profileKey) else { continue }
+            appliedSleepTimeoutKeys.insert(device.id)
+            hidManager.setSleepTimeout(device: device, minutes: minutes)
+        }
+    }
+
+    /// Re-asserts the active profile on the hardware right after launch.
+    ///
+    /// Until now the profile reached the devices only when the user switched
+    /// or edited it, so after a restart the UI claimed "solid #00C0E8 at
+    /// 100 %" while the keyboard still showed whatever its firmware had.
+    /// Only *real* mismatches are written (no DPI write, no mode switch when
+    /// the device already matches), and the polling rate is deliberately
+    /// left alone — it is a battery decision that Diagnostics/Mouse surface
+    /// instead of overriding.
+    private func syncActiveProfileOnAttach(for devices: [PeripheralState]) {
+        for device in devices where device.kind != .dongle {
+            guard !profileSyncedDeviceIDs.contains(device.id) else { continue }
+            let supportsLighting = device.capabilities.supportsRGB || device.capabilities.supportsBrightness
+            let supportsDPI = device.capabilities.supportsDPI
+            guard supportsLighting || supportsDPI else { continue }
+
+            var details: [String] = []
+            if supportsLighting, activeProfile.rgb.effect != .hardware {
+                hidManager.applyRGBConfig(activeProfile.rgb, to: [device])
+                details.append(activeProfile.rgb.effect.displayName(in: settings.language))
+            }
+            if supportsDPI {
+                let stages = activeProfile.dpiStages(forKey: device.profileKey)
+                if let index = DeviceProfileSync.dpiStageToReassert(device: device, stages: stages),
+                   index < stages.count {
+                    hidManager.setDPIStage(device: device, stageIndex: index, stage: stages[index])
+                    details.append("DPI \(stages[index].dpiX)")
+                }
+            }
+            profileSyncedDeviceIDs.insert(device.id)
+            guard !details.isEmpty else { continue }
+            deviceStore.appendEvent(
+                ConnectionEvent(
+                    deviceName: device.name,
+                    kind: .info,
+                    detail: tr("log.profileReapplied", details.joined(separator: ", "))
+                )
+            )
+        }
     }
 
     func setAngleSnapping(_ enabled: Bool, for device: PeripheralState) {
@@ -858,6 +966,26 @@ final class AppViewModel: ObservableObject {
     /// Per-device override; the shared binding stays as fallback.
     func setMouseButtonBinding(_ binding: MouseButtonBinding, for buttonNumber: Int, deviceKey: String) {
         mutateActiveProfile { $0.setBinding(binding, forMouseButton: buttonNumber, deviceKey: deviceKey) }
+    }
+
+    /// Lets games see the raw side buttons (mouse4/mouse5) instead of the
+    /// Back/Forward mapping FluxHID installs. Apps that understand the raw
+    /// buttons keep working; browsers simply get no navigation from them.
+    func passSideButtonsThroughToGames(for mouse: PeripheralState?) {
+        let passthrough = MouseButtonBinding(action: .passthrough)
+        mutateActiveProfile { profile in
+            if let key = mouse?.dongleKey {
+                for buttonNumber in [3, 4] {
+                    profile.setBinding(passthrough, forMouseButton: buttonNumber, deviceKey: key)
+                }
+            } else {
+                profile.sideButtonBack = passthrough
+                profile.sideButtonForward = passthrough
+            }
+        }
+        deviceStore.appendEvent(
+            ConnectionEvent(deviceName: mouse?.name ?? "Mouse", kind: .info, detail: tr("log.sideButtonsPassthrough"))
+        )
     }
 
     func removeExtraMouseButton(_ buttonNumber: Int) {
@@ -1242,6 +1370,62 @@ final class AppViewModel: ObservableObject {
                 ConnectionEvent(deviceName: "Autostart", kind: .info, detail: error.localizedDescription)
             )
         }
+        refreshLaunchAtLoginStatus()
+    }
+
+    // MARK: - Login item truth
+    //
+    // The toggle used to reflect only the stored preference. macOS can
+    // require approval (or the user can disable the login item in System
+    // Settings), in which case the driver silently does not start after a
+    // reboot — side buttons revert to Back/Forward and the profile is never
+    // applied. So the UI reads the real status, not the wish.
+
+    /// Live state of the login item (`SMAppService`).
+    @Published private(set) var launchAtLoginStatus: SMAppService.Status = SMAppService.mainApp.status
+
+    var isLaunchAtLoginActive: Bool { launchAtLoginStatus == .enabled }
+
+    /// Desired-but-not-effective: macOS wants the user to approve it.
+    var launchAtLoginNeedsApproval: Bool {
+        settings.launchAtLogin && launchAtLoginStatus != .enabled
+    }
+
+    func refreshLaunchAtLoginStatus() {
+        launchAtLoginStatus = SMAppService.mainApp.status
+    }
+
+    /// Called once after launch so an ineffective login item is visible in
+    /// the event log instead of only in System Settings.
+    private func reconcileLaunchAtLoginOnLaunch() {
+        refreshLaunchAtLoginStatus()
+        guard settings.launchAtLogin, launchAtLoginStatus != .enabled else { return }
+        deviceStore.appendEvent(
+            ConnectionEvent(
+                deviceName: "Autostart",
+                kind: .timeout,
+                detail: launchAtLoginStatus == .requiresApproval
+                    ? tr("log.launchAtLoginNeedsApproval")
+                    : tr("log.launchAtLoginInactive")
+            )
+        )
+    }
+
+    func openLoginItemsSettings() {
+        guard let url = URL(string: "x-apple.systempreferences:com.apple.LoginItems-Settings.extension") else {
+            return
+        }
+        NSWorkspace.shared.open(url)
+    }
+
+    /// Emergency exit from software mode: if lighting or vendor buttons are
+    /// stuck (typically after a force-quit while a device was host-driven),
+    /// hand the device back to its firmware.
+    func restoreHardwareModes() {
+        hidManager.restoreHardwareModeAllSync()
+        deviceStore.appendEvent(
+            ConnectionEvent(deviceName: "Lighting", kind: .info, detail: tr("log.hardwareRestored"))
+        )
     }
 
 
@@ -1253,6 +1437,127 @@ final class AppViewModel: ObservableObject {
         lastAppliedMouseSens = sensitivity
         backgroundQueue.async {
             MouseAccelerationController.apply(disableAcceleration: disableAccel, sensitivity: sensitivity)
+        }
+    }
+
+    // MARK: - Pointer settings hygiene
+    //
+    // The acceleration/sensitivity keys live in the *global* preference
+    // domain, so they outlive the app. The controller snapshots the values
+    // it replaces; these accessors expose that state and let the user undo
+    // it (Diagnostics) without digging in System Settings.
+
+    /// Pulls tap throughput/latency and the pointer-settings snapshot for
+    /// Diagnostics. Called from the 5 s monitor so the numbers stay live
+    /// without extra timers.
+    func refreshDiagnostics() {
+        inputStore.apply(telemetry: inputInterceptor.tapTelemetry())
+        pointerStatus = MouseAccelerationController.status()
+    }
+
+    // MARK: - Input self-test
+
+    enum InputSelfTestState: Equatable {
+        case idle
+        case running(started: Date)
+        case passed(elapsedMs: Double, averageMicros: Double)
+        case failedNoTap
+        case failedNoEvent
+    }
+
+    @Published private(set) var inputSelfTest: InputSelfTestState = .idle
+    private var inputSelfTestTimer: Timer?
+    private var inputSelfTestBaseline = 0
+    private static let inputSelfTestTimeout: TimeInterval = 10
+
+    /// End-to-end check of the input path: asks the user to press a key and
+    /// verifies that the event actually reached the tap. Turns "it sometimes
+    /// does not work" into something measurable.
+    func startInputSelfTest() {
+        inputSelfTestTimer?.invalidate()
+        inputSelfTestTimer = nil
+        guard isEventTapActive else {
+            inputSelfTest = .failedNoTap
+            return
+        }
+        inputSelfTestBaseline = inputInterceptor.processedEventCount()
+        inputSelfTest = .running(started: Date())
+        let timer = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.tickInputSelfTest() }
+        }
+        inputSelfTestTimer = timer
+    }
+
+    func cancelInputSelfTest() {
+        inputSelfTestTimer?.invalidate()
+        inputSelfTestTimer = nil
+        if case .running = inputSelfTest {
+            inputSelfTest = .idle
+        }
+    }
+
+    private func tickInputSelfTest() {
+        guard case .running(let started) = inputSelfTest else {
+            inputSelfTestTimer?.invalidate()
+            inputSelfTestTimer = nil
+            return
+        }
+        let elapsed = Date().timeIntervalSince(started)
+        if inputInterceptor.processedEventCount() > inputSelfTestBaseline {
+            inputSelfTestTimer?.invalidate()
+            inputSelfTestTimer = nil
+            let telemetry = inputInterceptor.tapTelemetry()
+            inputSelfTest = .passed(elapsedMs: elapsed * 1000, averageMicros: telemetry.averageMicros)
+            deviceStore.appendEvent(
+                ConnectionEvent(
+                    deviceName: "Input",
+                    kind: .info,
+                    detail: tr("log.selfTestPassed", Int(elapsed * 1000))
+                )
+            )
+            return
+        }
+        if elapsed >= Self.inputSelfTestTimeout {
+            inputSelfTestTimer?.invalidate()
+            inputSelfTestTimer = nil
+            inputSelfTest = .failedNoEvent
+            deviceStore.appendEvent(
+                ConnectionEvent(deviceName: "Input", kind: .timeout, detail: tr("log.selfTestFailed"))
+            )
+        }
+    }
+
+    /// Restores the snapshotted originals, or removes FluxHID's override when
+    /// the originals predate the snapshot support.
+    func restorePointerSettings() {
+        performPointerReset { MouseAccelerationController.restoreOrReset() }
+    }
+
+    /// Removes FluxHID's override entirely, so macOS falls back to its own
+    /// defaults. The right button for systems whose originals were already
+    /// overwritten by an older build (nothing was snapshotted back then).
+    func resetPointerSettingsToSystemDefaults() {
+        performPointerReset { MouseAccelerationController.resetToSystemDefaults(); return false }
+    }
+
+    private func performPointerReset(_ work: @escaping () -> Bool) {
+        backgroundQueue.async { [weak self] in
+            let restoredOriginals = work()
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.deviceStore.appendEvent(
+                    ConnectionEvent(
+                        deviceName: "Pointer",
+                        kind: .info,
+                        detail: restoredOriginals
+                            ? self.tr("diag.pointerRestored")
+                            : self.tr("diag.pointerReset")
+                    )
+                )
+                self.lastAppliedMouseAccel = nil
+                self.lastAppliedMouseSens = nil
+                self.refreshDiagnostics()
+            }
         }
     }
 
@@ -1354,8 +1659,14 @@ final class AppViewModel: ObservableObject {
         inputInterceptor.suppressMouseButtons(for: 1.5)
         pendingHardwareProfile = profile
         guard let mouse = primaryMouse else { return }
-        if let firstStage = profile.dpiStages(forKey: mouse.profileKey).first {
-            hidManager.setDPIStage(device: mouse, stageIndex: 0, stage: firstStage)
+        // Re-assert the stage the mouse is actually on. Forcing stage 0 here
+        // meant an app-linked profile switch reset the user's sensitivity
+        // mid-session (the profile is supposed to *describe* the device, not
+        // yank it back to the first stage).
+        let stages = profile.dpiStages(forKey: mouse.profileKey)
+        if !stages.isEmpty {
+            let stageIndex = min(max(0, mouse.activeDpiStage ?? 0), stages.count - 1)
+            hidManager.setDPIStage(device: mouse, stageIndex: stageIndex, stage: stages[stageIndex])
         }
         hidManager.setPollingRate(device: mouse, rate: profile.preferredPollingRate)
         hidManager.setAngleSnapping(device: mouse, enabled: profile.angleSnapping)

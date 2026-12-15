@@ -269,12 +269,38 @@ public final class FluxHIDManager: @unchecked Sendable {
 
     private var currentPollInterval: Int = 30
     private var currentDevices: [PeripheralState] = []
+    /// Battery properties (`batteryLevel`/`batteryStatus`) are cached per
+    /// device: re-reading them on every poll wakes a wireless device's radio
+    /// for a value that changes once an hour at most.
+    private var batteryCache: BatteryReadCache
+    /// Adaptive cadence for the DPI-sync poll (injectable for tests).
+    private let dpiSyncCadence: PollingCadence
+    /// Coalesces probes triggered by device notifications so status chatter
+    /// cannot turn into a probe storm (injectable for tests).
+    private var probeGate: NotificationProbeGate
+    /// Last interval the DPI-sync timer was armed with; `nil` = suspended.
+    /// Written on `workQueue`, observable for diagnostics/tests.
+    private(set) var currentDPISyncInterval: TimeInterval?
+    /// `true` while the display is asleep (screen lock/saver). Reads and
+    /// writes happen on different queues, so it is `channelsLock`-guarded.
+    private var displayIsAsleep = false
+    /// Software-mode keep-alive and DPI sync stop after this much idleness.
+    private static let idleSuspendSeconds: TimeInterval = 300
+    /// While suspended, the DPI timer only re-checks activity this often and
+    /// performs no HID traffic.
+    private static let suspendedRecheckSeconds: TimeInterval = 30
     private var readOnlyPollingDeviceIDs: Set<String> = []
     private var lastVendorButtonMasks: [String: UInt32] = [:]
     /// Devices the app currently drives in software mode (DPI writes and RGB
     /// only stick there). Kept alive periodically.
     private var softwareModeDeviceIDs: Set<String> = []
     private var bragiKeepAliveTimer: DispatchSourceTimer?
+    /// Set while keep-alive is suspended for idleness, so the first allowed
+    /// tick can re-assert the software-mode state the firmware dropped.
+    private var keepAliveWasSuspended = false
+    /// Coalesces the post-wake full probe + RGB re-apply (see
+    /// `scheduleWakeRefresh`). Access is confined to `workQueue`.
+    private var wakeRefreshWorkItem: DispatchWorkItem?
     private var smartShiftSyncTimer: DispatchSourceTimer?
     private var thumbwheelDesired: [String: Bool] = [:]
     private var thumbwheelApplied: [String: Bool] = [:]
@@ -299,12 +325,23 @@ public final class FluxHIDManager: @unchecked Sendable {
     }
     private var sleepObserver: NSObjectProtocol?
     private var wakeObserver: NSObjectProtocol?
+    private var screensSleepObserver: NSObjectProtocol?
+    private var screensWakeObserver: NSObjectProtocol?
 
     /// Driver registry (Phase 5a): injectable for tests; defaults to shared.
     public let registry: DriverRegistry
 
-    public init(registry: DriverRegistry = .shared) {
+    public init(
+        registry: DriverRegistry = .shared,
+        batteryCacheTTL: TimeInterval = 300,
+        chargingBatteryCacheTTL: TimeInterval = 30,
+        dpiSyncCadence: PollingCadence = PollingCadence(),
+        notificationProbeGate: NotificationProbeGate = NotificationProbeGate()
+    ) {
         self.registry = registry
+        self.batteryCache = BatteryReadCache(ttl: batteryCacheTTL, chargingTTL: chargingBatteryCacheTTL)
+        self.dpiSyncCadence = dpiSyncCadence
+        self.probeGate = notificationProbeGate
     }
 
     deinit {
@@ -365,14 +402,20 @@ public final class FluxHIDManager: @unchecked Sendable {
         smartShiftSyncTimer = nil
         fastDPIProbeWorkItem?.cancel()
         fastDPIProbeWorkItem = nil
+        wakeRefreshWorkItem?.cancel()
+        wakeRefreshWorkItem = nil
         rgbTimer?.cancel()
         rgbTimer = nil
 
         let center = NSWorkspace.shared.notificationCenter
         if let obs = sleepObserver { center.removeObserver(obs) }
         if let obs = wakeObserver { center.removeObserver(obs) }
+        if let obs = screensSleepObserver { center.removeObserver(obs) }
+        if let obs = screensWakeObserver { center.removeObserver(obs) }
         sleepObserver = nil
         wakeObserver = nil
+        screensSleepObserver = nil
+        screensWakeObserver = nil
 
         if let rl = runLoop {
             CFRunLoopPerformBlock(rl, CFRunLoopMode.commonModes.rawValue) { [weak self] in
@@ -397,10 +440,15 @@ public final class FluxHIDManager: @unchecked Sendable {
         passiveDescriptors.removeAll()
         groupKeyDevices.removeAll()
         deviceToGroupKey.removeAll()
+        displayIsAsleep = false
+        batteryCache.removeAll()
+        probeGate.removeAll()
+        currentDPISyncInterval = nil
         channelsLock.unlock()
 
         hidManager = nil
         runLoop = nil
+        MouseButtonPressTracker.shared.setSoleDeviceKey(nil)
         hidThread = nil
     }
 
@@ -980,12 +1028,122 @@ public final class FluxHIDManager: @unchecked Sendable {
         }
         wakeObserver = center.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: nil) { [weak self] _ in
             guard let self else { return }
-            self.workQueue.asyncAfter(deadline: .now() + 1.5) {
-                self.probeAllChannels(fullMetadata: true)
-                if self.activeRGBConfig.effect != .hardware {
-                    self.applyRGBConfig(self.activeRGBConfig)
-                }
+            self.workQueue.async { [weak self] in
+                self?.handleDisplayWake()
             }
+            self.workQueue.async { [weak self] in
+                self?.scheduleWakeRefresh()
+            }
+        }
+        // Display sleep is far more frequent than system sleep (screen lock,
+        // screen saver) and is exactly when software-mode keep-alive/RGB
+        // traffic kept wireless devices from entering their own sleep.
+        screensSleepObserver = center.addObserver(forName: NSWorkspace.screensDidSleepNotification, object: nil, queue: nil) { [weak self] _ in
+            self?.workQueue.async { [weak self] in
+                self?.handleDisplaySleep()
+            }
+        }
+        screensWakeObserver = center.addObserver(forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: nil) { [weak self] _ in
+            self?.workQueue.async { [weak self] in
+                self?.handleDisplayWake()
+            }
+        }
+    }
+
+    /// Display off: no one can use the devices, so every periodic HID timer
+    /// stops and Bragi devices leave software mode (which otherwise blocks
+    /// their firmware sleep). Runs on `workQueue`.
+    private func handleDisplaySleep() {
+        channelsLock.lock()
+        let alreadyAsleep = displayIsAsleep
+        displayIsAsleep = true
+        channelsLock.unlock()
+        guard isStarted, !alreadyAsleep else { return }
+        suspendPollingTimers()
+        logEvent(
+            deviceName: "FluxHID",
+            kind: .info,
+            detail: "Display asleep — HID polling suspended, hardware mode restored"
+        )
+        restoreHardwareModeOnQueue()
+    }
+
+    /// Display/system awake: restart the suspended timers and re-apply the
+    /// user's state (RGB, thumbwheel diversion). Duplicate wake
+    /// notifications only cost an idempotent timer restart.
+    private func handleDisplayWake() {
+        channelsLock.lock()
+        let wasAsleep = displayIsAsleep
+        displayIsAsleep = false
+        channelsLock.unlock()
+        guard isStarted else { return }
+        resumePollingTimers()
+        restoreThumbwheelDivertedState()
+        guard wasAsleep else { return }
+        logEvent(
+            deviceName: "FluxHID",
+            kind: .info,
+            detail: "Display awake — HID polling resumed"
+        )
+        scheduleWakeRefresh()
+    }
+
+    /// Coalesced post-wake refresh. System wake and display wake both arrive
+    /// (in either order); running a full probe *and* a software-lighting
+    /// re-apply twice means two firmware mode switches immediately after
+    /// wake — exactly when the user starts typing again. One trailing work
+    /// item keeps it to a single probe per wake.
+    private func scheduleWakeRefresh() {
+        wakeRefreshWorkItem?.cancel()
+        let item = DispatchWorkItem { [weak self] in
+            guard let self, self.isStarted else { return }
+            self.probeAllChannels(fullMetadata: true)
+            if self.activeRGBConfig.effect != .hardware {
+                self.applyRGBConfig(self.activeRGBConfig)
+            }
+        }
+        wakeRefreshWorkItem = item
+        workQueue.asyncAfter(deadline: .now() + 1.5, execute: item)
+    }
+
+    /// Cancels every periodic HID timer while the display is off. Timer
+    /// state stays confined to `workQueue`, like the `start*Timer` methods.
+    private func suspendPollingTimers() {
+        pollTimer?.cancel()
+        pollTimer = nil
+        logitechProbeTimer?.cancel()
+        logitechProbeTimer = nil
+        dpiSyncTimer?.cancel()
+        dpiSyncTimer = nil
+        bragiKeepAliveTimer?.cancel()
+        bragiKeepAliveTimer = nil
+        smartShiftSyncTimer?.cancel()
+        smartShiftSyncTimer = nil
+        currentDPISyncInterval = nil
+    }
+
+    private func resumePollingTimers() {
+        guard isStarted else { return }
+        startPollingTimer(intervalSeconds: currentPollInterval)
+        startMouseDPISyncTimer()
+        startBragiKeepAliveTimer()
+        startSmartShiftSyncTimer()
+        startLogitechProbeTimer()
+    }
+
+    /// `restoreHardwareModeOnQueue()` clears the applied thumbwheel state
+    /// (Logitech has no software mode, so it just un-diverts). Re-assert
+    /// what the user configured once the machine is awake again so display
+    /// sleep does not silently drop the feature.
+    private func restoreThumbwheelDivertedState() {
+        channelsLock.lock()
+        let desired = thumbwheelDesired
+        let devices = currentDevices
+        channelsLock.unlock()
+        guard !desired.isEmpty else { return }
+        for device in devices
+        where desired[device.id] == true && device.protocolKind == .hidpp && device.capabilities.supportsThumbwheel {
+            setThumbwheelDiverted(device: device, enabled: true)
         }
     }
 
@@ -1236,10 +1394,22 @@ public final class FluxHIDManager: @unchecked Sendable {
 
     private func startBragiKeepAliveTimer() {
         bragiKeepAliveTimer?.cancel()
+        keepAliveWasSuspended = false
         let timer = DispatchSource.makeTimerSource(queue: workQueue)
         timer.schedule(deadline: .now() + .seconds(5), repeating: .seconds(15))
         timer.setEventHandler { [weak self] in
             guard let self else { return }
+            // Keep-alive packets exist for hands-on use (vendor buttons need
+            // software mode); while the user is idle or the display is off
+            // they only stop the wireless device from sleeping.
+            guard self.isKeepAliveAllowed() else {
+                self.keepAliveWasSuspended = true
+                return
+            }
+            if self.keepAliveWasSuspended {
+                self.keepAliveWasSuspended = false
+                self.resumeAfterIdleSuspension()
+            }
             self.channelsLock.lock()
             let ids = self.softwareModeDeviceIDs
             let devices = self.currentDevices
@@ -1252,6 +1422,45 @@ public final class FluxHIDManager: @unchecked Sendable {
         }
         timer.resume()
         bragiKeepAliveTimer = timer
+    }
+
+    /// Keep-alive is suspended while the display is asleep or the user has
+    /// been idle for more than 300 s; both imply no vendor-button use.
+    private func isKeepAliveAllowed() -> Bool {
+        channelsLock.lock()
+        let displayAsleep = displayIsAsleep
+        channelsLock.unlock()
+        guard !displayAsleep else { return false }
+        return Self.secondsSinceLastUserInput() <= Self.idleSuspendSeconds
+    }
+
+    /// Keep-alive was silent long enough for the firmware to fall back to
+    /// hardware mode (that is exactly what makes the device sleep). Re-apply
+    /// what the user configured before pings resume: software mode for
+    /// vendor buttons and the active software lighting, which a hardware
+    /// mode fallback repaints with the onboard effect.
+    private func resumeAfterIdleSuspension() {
+        channelsLock.lock()
+        let ids = softwareModeDeviceIDs
+        let devices = currentDevices
+        channelsLock.unlock()
+        let tracked = devices.filter { ids.contains($0.id) && $0.protocolKind == .bragi }
+        guard !tracked.isEmpty else { return }
+        if activeRGBConfig.effect != .hardware {
+            // Restrict to the devices that were in software mode: hardware-
+            // mode targets (e.g. K65) must not be re-programmed.
+            applyRGBConfig(activeRGBConfig, to: tracked)
+        }
+        for device in tracked {
+            guard let channel = channel(for: device.dongleKey) else { continue }
+            let framing = channel.detectedFraming ?? .standard
+            _ = session(for: channel).setProperty(
+                childId: device.childId,
+                property: BragiProtocol.Property.mode,
+                value: DeviceMode.software.rawValue,
+                framing: framing
+            )
+        }
     }
 
     private func markSoftwareMode(_ device: PeripheralState) {
@@ -1292,6 +1501,9 @@ public final class FluxHIDManager: @unchecked Sendable {
         timer.schedule(deadline: .now() + .seconds(2), repeating: .seconds(2))
         timer.setEventHandler { [weak self] in
             guard let self else { return }
+            // SmartShift is a preference nobody changes while away from the
+            // keyboard; polling it every 2 s only woke the mouse's radio.
+            guard Self.secondsSinceLastUserInput() <= 120 else { return }
             self.channelsLock.lock()
             let devices = self.currentDevices.filter {
                 $0.protocolKind == .hidpp && $0.capabilities.supportsSmartShift
@@ -1342,12 +1554,64 @@ public final class FluxHIDManager: @unchecked Sendable {
     private func startMouseDPISyncTimer() {
         dpiSyncTimer?.cancel()
         let timer = DispatchSource.makeTimerSource(queue: workQueue)
-        timer.schedule(deadline: .now() + .seconds(2), repeating: .seconds(2))
         timer.setEventHandler { [weak self] in
-            self?.probeMouseDPIOnly(targetGroupKey: nil)
+            guard let self, let currentTimer = self.dpiSyncTimer else { return }
+            self.tickMouseDPISync(timer: currentTimer)
         }
+        applyDPISyncCadence(currentCadenceInterval(), to: timer)
         timer.resume()
         dpiSyncTimer = timer
+    }
+
+    /// Re-arms `timer` for the current cadence. While suspended the timer
+    /// wakes only to re-check activity (`suspendedRecheckSeconds`) and does
+    /// no HID traffic, so it never holds a radio awake.
+    private func applyDPISyncCadence(_ interval: TimeInterval?, to timer: DispatchSourceTimer) {
+        currentDPISyncInterval = interval
+        let next = interval ?? Self.suspendedRecheckSeconds
+        timer.schedule(deadline: .now() + next, repeating: next)
+    }
+
+    private func tickMouseDPISync(timer: DispatchSourceTimer) {
+        let interval = currentCadenceInterval()
+        if interval != currentDPISyncInterval {
+            applyDPISyncCadence(interval, to: timer)
+        }
+        guard interval != nil else { return }
+        probeMouseDPIOnly(targetGroupKey: nil)
+    }
+
+    /// Adaptive DPI-sync interval for the current state; `nil` = suspended.
+    /// Both signals are safe off the main thread: `NSApp` must not be
+    /// touched from the HID queue, but `NSWorkspace.frontmostApplication`
+    /// and CoreGraphics' session event timestamps are.
+    private func currentCadenceInterval() -> TimeInterval? {
+        channelsLock.lock()
+        let displayAsleep = displayIsAsleep
+        channelsLock.unlock()
+        return dpiSyncCadence.interval(
+            isAppActive: Self.isAppFrontmost(),
+            secondsSinceUserInput: Self.secondsSinceLastUserInput(),
+            isDisplayAwake: !displayAsleep
+        )
+    }
+
+    private static func isAppFrontmost() -> Bool {
+        guard let frontmost = NSWorkspace.shared.frontmostApplication else { return false }
+        return frontmost.processIdentifier == ProcessInfo.processInfo.processIdentifier
+    }
+
+    /// Seconds since the last mouse/keyboard input, measured through
+    /// CoreGraphics session state (no event tap, no AppKit, no HID I/O).
+    private static func secondsSinceLastUserInput() -> TimeInterval {
+        let state = CGEventSourceStateID.combinedSessionState
+        let samples = [
+            CGEventSource.secondsSinceLastEventType(state, eventType: .mouseMoved),
+            CGEventSource.secondsSinceLastEventType(state, eventType: .leftMouseDown),
+            CGEventSource.secondsSinceLastEventType(state, eventType: .scrollWheel),
+            CGEventSource.secondsSinceLastEventType(state, eventType: .keyDown)
+        ]
+        return samples.filter { $0.isFinite }.min() ?? .infinity
     }
 
     private func scheduleFastMouseDPIProbe(groupKey: String) {
@@ -1600,6 +1864,9 @@ public final class FluxHIDManager: @unchecked Sendable {
 
         channelsLock.lock()
         let entry = deviceToGroupKey.removeValue(forKey: ptr)
+        if let entry {
+            probeGate.forget(groupKey: entry.key)
+        }
         var removedName: String?
         if let entry {
             if entry.isBragi, let channel = channels[entry.key] {
@@ -1925,7 +2192,14 @@ public final class FluxHIDManager: @unchecked Sendable {
 
         let warnings = detectUSBHubWarnings(from: discovered)
 
+        // With exactly one mouse attached there is nothing to attribute: let
+        // the tracker fall back to it, so per-device bindings keep working
+        // after the mouse has been idle instead of expiring after 350 ms.
+        let mouseKeys = Set(discovered.filter { $0.kind == .mouse }.map(\.dongleKey))
+        MouseButtonPressTracker.shared.setSoleDeviceKey(mouseKeys.count == 1 ? mouseKeys.first : nil)
+
         channelsLock.lock()
+        batteryCache.retain(deviceIDs: Set(discovered.map(\.id)))
         currentDevices = discovered
         channelsLock.unlock()
 
@@ -1951,9 +2225,23 @@ public final class FluxHIDManager: @unchecked Sendable {
             return nil
         }
 
+        let deviceID = "\(dongleDesc.groupKey):\(childId)"
+        // Battery is re-read only once its TTL expired (300 s, 30 s while
+        // charging). Those two GETs are the most expensive part of a poll on
+        // a wireless device, while a cached entry keeps the known value.
+        let batteryReadAt = CFAbsoluteTimeGetCurrent()
+        channelsLock.lock()
+        let cachedBattery = batteryCache.cachedEntry(
+            for: deviceID,
+            now: batteryReadAt,
+            chargingHint: previous?.batteryStatus == .charging
+        )
+        channelsLock.unlock()
+        let reusesBatteryCache = cachedBattery != nil
+
         var known = registry.describeDevice(vendorID: vid, productID: pid, fallbackName: childId == 0 ? dongleDesc.productName : nil)
-        let batLevelRes = session(for: channel).getProperty(childId: childId, property: BragiProtocol.Property.batteryLevel, framing: framing)
-        let batStatusRes = session(for: channel).getProperty(childId: childId, property: BragiProtocol.Property.batteryStatus, framing: framing)
+        let batLevelRes = reusesBatteryCache ? nil : session(for: channel).getProperty(childId: childId, property: BragiProtocol.Property.batteryLevel, framing: framing)
+        let batStatusRes = reusesBatteryCache ? nil : session(for: channel).getProperty(childId: childId, property: BragiProtocol.Property.batteryStatus, framing: framing)
         let pollRateRes = session(for: channel).getProperty(childId: childId, property: BragiProtocol.Property.pollRate, framing: framing)
         let brightnessRes = session(for: channel).getProperty(childId: childId, property: BragiProtocol.Property.brightness, framing: framing)
         var modeRes = session(for: channel).getProperty(childId: childId, property: BragiProtocol.Property.mode, framing: framing)
@@ -1970,7 +2258,13 @@ public final class FluxHIDManager: @unchecked Sendable {
         var dpiStage = previous?.activeDpiStage
         var angleSnap = previous?.angleSnapping
 
-        if known.supportsDPI || known.kind == .mouse || known.kind == .unknown {
+        // DPI values are refreshed by the dedicated sync timer (5–20 s) for
+        // Bragi mice, on top of the notification-triggered fast probe, so the
+        // periodic metadata pass does not need four more transactions on the
+        // same radio. Full probes (connect/wake) still read them, and a device
+        // of unknown kind needs the read to find out what it is.
+        let readsDPIValues = fullMetadata || known.kind == .unknown
+        if readsDPIValues, known.supportsDPI || known.kind == .mouse {
             if let x = session(for: channel).getProperty(childId: childId, property: BragiProtocol.Property.dpiX, framing: framing) {
                 dpiX = Int(x.value)
                 if known.kind == .unknown {
@@ -1992,7 +2286,6 @@ public final class FluxHIDManager: @unchecked Sendable {
         let radioFw = fullMetadata ? session(for: channel).readRadioFirmware(childId: childId, framing: framing) : previous?.radioFirmwareVersion
         let latency = batLevelRes?.latencyMs ?? pidRes?.latencyMs ?? previous?.lastLatencyMs
 
-        let deviceID = "\(dongleDesc.groupKey):\(childId)"
         channelsLock.lock()
         let isReadOnlyPoll = readOnlyPollingDeviceIDs.contains(deviceID) || (isK65Plus && childId > 0)
         channelsLock.unlock()
@@ -2004,11 +2297,26 @@ public final class FluxHIDManager: @unchecked Sendable {
         let bragiResponsive =
             vidRes != nil || pidRes != nil || batLevelRes != nil ||
             batStatusRes != nil || pollRateRes != nil || brightnessRes != nil || modeRes != nil
-        let systemBattery = batLevelRes == nil ? batteryPercentFromSystem(groupKey: dongleDesc.groupKey) : nil
+        // macOS accessory battery is the fallback only when neither a fresh
+        // Bragi read nor the cache can supply a percentage.
+        let systemBattery = batLevelRes == nil && cachedBattery?.percent == nil
+            ? batteryPercentFromSystem(groupKey: dongleDesc.groupKey)
+            : nil
+        let batteryPercent = batLevelRes.map { BragiProtocol.parseBatteryPercent($0.value) }
+            ?? cachedBattery?.percent
+            ?? previous?.batteryPercent
+            ?? systemBattery
+        let batteryStatus = batStatusRes.map { BatteryStatus(bragiRaw: $0.value) }
+            ?? cachedBattery?.status
+            ?? previous?.batteryStatus
+            ?? .unknown
 
         let supportsDPI = bragiResponsive && ((dpiX != nil) || known.supportsDPI)
         let capabilities = DeviceCapabilities(
-            supportsBattery: batLevelRes != nil || systemBattery != nil || previous?.capabilities.supportsBattery == true,
+            supportsBattery: batLevelRes != nil
+                || cachedBattery?.supportsBattery == true
+                || systemBattery != nil
+                || previous?.capabilities.supportsBattery == true,
             supportsDPI: supportsDPI,
             supportsPollingRate: bragiResponsive && (pollRateRes != nil || previous?.capabilities.supportsPollingRate == true),
             pollingRateReadOnly: isReadOnlyPoll,
@@ -2019,6 +2327,18 @@ public final class FluxHIDManager: @unchecked Sendable {
             supportsSleepTimer: bragiResponsive && (isK65Plus || known.kind == .mouse),
             ledZoneCount: channel.probedZoneCount(forChild: childId) ?? known.ledZoneCount
         )
+
+        if batLevelRes != nil || batStatusRes != nil {
+            let entry = BatteryReadCache.Entry(
+                percent: batteryPercent,
+                status: batteryStatus,
+                supportsBattery: capabilities.supportsBattery,
+                capturedAt: batteryReadAt
+            )
+            channelsLock.lock()
+            batteryCache.store(entry, for: deviceID)
+            channelsLock.unlock()
+        }
 
         return PeripheralState(
             id: deviceID,
@@ -2033,8 +2353,8 @@ public final class FluxHIDManager: @unchecked Sendable {
             locationID: dongleDesc.locationID,
             serialNumber: dongleDesc.serialNumber,
             isConnected: true,
-            batteryPercent: batLevelRes.map { BragiProtocol.parseBatteryPercent($0.value) } ?? systemBattery ?? previous?.batteryPercent,
-            batteryStatus: batStatusRes.map { BatteryStatus(bragiRaw: $0.value) } ?? previous?.batteryStatus ?? .unknown,
+            batteryPercent: batteryPercent,
+            batteryStatus: batteryStatus,
             pollingRate: pollRateRes.flatMap { PollingRate(rawValue: UInt16(truncatingIfNeeded: $0.value)) } ?? previous?.pollingRate,
             brightnessPercent: brightnessRes.map { min(100, max(0, Int($0.value / 10))) } ?? previous?.brightnessPercent,
             dpiX: dpiX,
@@ -2072,18 +2392,58 @@ public final class FluxHIDManager: @unchecked Sendable {
     }
 
     private func configureBragiChannelCallbacks(_ channel: BragiDeviceChannel, groupKey: String) {
-        channel.onAsyncConnectionChange = { [weak self] _ in
-            guard let self else { return }
-            self.workQueue.async { [weak self] in
-                self?.probeAllChannels(fullMetadata: true)
-            }
+        channel.onAsyncConnectionChange = { [weak self] key in
+            self?.handleAsyncConnectionChange(groupKey: key)
         }
         channel.onAnyNotifyReport = { [weak self] key in
-            self?.scheduleFastMouseDPIProbe(groupKey: key)
+            self?.handleAnyNotifyReport(groupKey: key)
         }
         channel.onVendorButtonMask = { [weak self] key, childId, bitmask in
             self?.handleVendorButtonMask(groupKey: key, childId: childId, bitmask: bitmask)
         }
+    }
+
+    /// A connection-status notification is a "device just woke/slept" hint.
+    /// Rebooting a full-metadata probe for *all* groups on every one of them
+    /// wakes the device again and can emit the next notification, so the
+    /// probe is coalesced (one per group per 30 s) and skipped entirely while
+    /// the display is asleep or the user is in the suspended/idle state.
+    private func handleAsyncConnectionChange(groupKey: String) {
+        guard isNotificationProbeAllowed() else { return }
+        let now = CFAbsoluteTimeGetCurrent()
+        channelsLock.lock()
+        let accepted = probeGate.shouldFullProbe(groupKey: groupKey, now: now)
+        channelsLock.unlock()
+        guard accepted else { return }
+        // Trailing schedule: a burst of notifications collapses into exactly
+        // one probe, half a second after it settles.
+        workQueue.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+            guard let self, self.isNotificationProbeAllowed() else { return }
+            self.probeAllChannels(fullMetadata: true)
+        }
+    }
+
+    /// Notification reports are not only mouse activity (vendor buttons,
+    /// status chatter, …); each one used to schedule a DPI-only probe. Keep
+    /// live DPI updates but at most one probe per second per group.
+    private func handleAnyNotifyReport(groupKey: String) {
+        guard isNotificationProbeAllowed() else { return }
+        let now = CFAbsoluteTimeGetCurrent()
+        channelsLock.lock()
+        let accepted = probeGate.shouldFastProbe(groupKey: groupKey, now: now)
+        channelsLock.unlock()
+        guard accepted else { return }
+        scheduleFastMouseDPIProbe(groupKey: groupKey)
+    }
+
+    /// Notifications are pointless to probe while nobody can see the result,
+    /// and probing is exactly what keeps a sleeping wireless device awake.
+    private func isNotificationProbeAllowed() -> Bool {
+        channelsLock.lock()
+        let displayAsleep = displayIsAsleep
+        channelsLock.unlock()
+        guard !displayAsleep else { return false }
+        return Self.secondsSinceLastUserInput() <= dpiSyncCadence.suspendAfter
     }
 
     private func handleVendorButtonMask(groupKey: String, childId: UInt8, bitmask: UInt32) {

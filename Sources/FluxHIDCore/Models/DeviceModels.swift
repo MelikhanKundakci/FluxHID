@@ -279,9 +279,21 @@ public struct KnownHIDDevice: Sendable, Equatable {
         return dict
     }()
 
-    /// Returns true if the PID belongs to the K65 PLUS Wireless keyboard (`0x2B10` / `0x2B11`).
+    /// Returns true if the PID belongs to the K65 PLUS Wireless keyboard.
+    ///
+    /// `0x2B10` / `0x2B11` are the keyboard's own identities and `0x1BEE` is
+    /// the same model over Bluetooth. `0x2B07` is the 2.4 GHz receiver
+    /// (catalogued as a dongle on purpose): a Bragi child may report its
+    /// receiver's identity instead of its own, and the K65 path must be taken
+    /// in that case too — only the hardware-mode lighting path keeps this
+    /// wireless keyboard from being driven by the host around the clock.
     public static func isK65PlusWireless(pid: UInt16) -> Bool {
-        pid == 0x2B10 || pid == 0x2B11
+        switch pid {
+        case 0x2B10, 0x2B11, 0x2B07, 0x1BEE:
+            return true
+        default:
+            return false
+        }
     }
 
     /// Looks up a known device by PID, returning a generic fallback if unknown.
@@ -633,5 +645,221 @@ public struct USBHubWarning: Equatable, Sendable {
         self.hubGroupHex = hubGroupHex
         self.receivers = receivers
         self.locationIDs = locationIDs
+    }
+}
+
+// MARK: - Wireless polling cadence
+
+/// Adaptive cadence for the read-only DPI-sync poll.
+///
+/// The poll used to run every 2 s forever, which on a wireless Bragi mouse
+/// means roughly 90 radio wake-ups per minute for a value nobody is looking
+/// at. The cadence therefore follows attention: fast while FluxHID is
+/// frontmost and the user is active, slower while another app is frontmost,
+/// and fully suspended (`nil`) when the display is off or the user is idle —
+/// those are the only states in which HID traffic buys nothing.
+///
+/// Pure value type: the manager feeds it measurements, unit tests feed it
+/// fixed values, so the policy is testable without hardware.
+public struct PollingCadence: Equatable, Sendable {
+    public enum Mode: String, Sendable, Equatable {
+        case foregroundActive
+        case backgroundActive
+        case suspended
+    }
+
+    /// Interval while FluxHID is frontmost and the user is active (5 s).
+    public var foregroundInterval: TimeInterval
+    /// Interval while the user is active but another app is frontmost (20 s).
+    public var backgroundInterval: TimeInterval
+    /// Input within this many seconds counts as "recently active" (60 s).
+    public var foregroundWindow: TimeInterval
+    /// No input for longer than this suspends polling entirely (120 s).
+    /// Between `foregroundWindow` and this limit, the background interval
+    /// applies: the user is still around, just in another app.
+    public var suspendAfter: TimeInterval
+
+    public init(
+        foregroundInterval: TimeInterval = 5,
+        backgroundInterval: TimeInterval = 20,
+        foregroundWindow: TimeInterval = 60,
+        suspendAfter: TimeInterval = 120
+    ) {
+        self.foregroundInterval = foregroundInterval
+        self.backgroundInterval = backgroundInterval
+        self.foregroundWindow = foregroundWindow
+        self.suspendAfter = suspendAfter
+    }
+
+    public func mode(
+        isAppActive: Bool,
+        secondsSinceUserInput: TimeInterval,
+        isDisplayAwake: Bool
+    ) -> Mode {
+        guard isDisplayAwake else { return .suspended }
+        // An unavailable measurement must never keep a radio awake.
+        guard secondsSinceUserInput.isFinite else { return .suspended }
+        let idle = max(0, secondsSinceUserInput)
+        guard idle <= suspendAfter else { return .suspended }
+        if isAppActive, idle <= foregroundWindow {
+            return .foregroundActive
+        }
+        return .backgroundActive
+    }
+
+    /// Poll interval for the current state; `nil` means "suspended — do not
+    /// touch HID at all".
+    public func interval(
+        isAppActive: Bool,
+        secondsSinceUserInput: TimeInterval,
+        isDisplayAwake: Bool
+    ) -> TimeInterval? {
+        switch mode(
+            isAppActive: isAppActive,
+            secondsSinceUserInput: secondsSinceUserInput,
+            isDisplayAwake: isDisplayAwake
+        ) {
+        case .foregroundActive:
+            return foregroundInterval
+        case .backgroundActive:
+            return backgroundInterval
+        case .suspended:
+            return nil
+        }
+    }
+}
+
+/// Per-device battery read cache for the Bragi poll loop.
+///
+/// `batteryLevel` / `batteryStatus` are the two most expensive properties of
+/// a poll: every GET wakes the wireless device's radio. A wireless keyboard's
+/// charge changes by roughly one percent per hour, so re-reading it on every
+/// tick is pure battery drain. Entries are keyed by device id and expire
+/// after `ttl`; a device that is charging is re-read every `chargingTTL`
+/// seconds so the UI still climbs promptly.
+///
+/// Pure value type so the TTL policy is testable without hardware.
+public struct BatteryReadCache: Equatable, Sendable {
+    public struct Entry: Equatable, Sendable {
+        public var percent: Int?
+        public var status: BatteryStatus
+        public var supportsBattery: Bool
+        /// `CFAbsoluteTimeGetCurrent()` timestamp of the last real read.
+        public var capturedAt: TimeInterval
+
+        public init(percent: Int?, status: BatteryStatus, supportsBattery: Bool, capturedAt: TimeInterval) {
+            self.percent = percent
+            self.status = status
+            self.supportsBattery = supportsBattery
+            self.capturedAt = capturedAt
+        }
+    }
+
+    /// TTL for a discharging/full device (300 s).
+    public var ttl: TimeInterval
+    /// TTL for a device that reports `.charging` (30 s).
+    public var chargingTTL: TimeInterval
+    private var entries: [String: Entry]
+
+    public init(ttl: TimeInterval = 300, chargingTTL: TimeInterval = 30) {
+        self.ttl = ttl
+        self.chargingTTL = chargingTTL
+        self.entries = [:]
+    }
+
+    public func entry(for deviceID: String) -> Entry? {
+        entries[deviceID]
+    }
+
+    /// `true` while the stored read is recent enough to reuse. `chargingHint`
+    /// lets the caller shorten the TTL from the previously known state even
+    /// before the first cached entry exists.
+    public func isFresh(_ entry: Entry, now: TimeInterval, chargingHint: Bool = false) -> Bool {
+        let limit = (chargingHint || entry.status == .charging) ? chargingTTL : ttl
+        return now - entry.capturedAt < limit
+    }
+
+    /// Cached battery values while the TTL is valid; `nil` = re-read.
+    public func cachedEntry(for deviceID: String, now: TimeInterval, chargingHint: Bool = false) -> Entry? {
+        guard let entry = entries[deviceID], isFresh(entry, now: now, chargingHint: chargingHint) else {
+            return nil
+        }
+        return entry
+    }
+
+    public mutating func store(_ entry: Entry, for deviceID: String) {
+        entries[deviceID] = entry
+    }
+
+    public mutating func removeEntry(for deviceID: String) {
+        entries.removeValue(forKey: deviceID)
+    }
+
+    /// Drops entries for devices that are no longer attached.
+    public mutating func retain(deviceIDs: Set<String>) {
+        entries = entries.filter { deviceIDs.contains($0.key) }
+    }
+
+    public mutating func removeAll() {
+        entries.removeAll()
+    }
+}
+
+/// Coalesces probes that device notifications would otherwise trigger.
+///
+/// Bragi connection-status notifications are emitted whenever a wireless
+/// device wakes or sleeps. Answering each one with a *full metadata* probe
+/// (firmware, radio firmware, battery, brightness, mode, …) wakes the device
+/// again, which can emit the next notification — a wake loop that keeps a
+/// wireless keyboard from ever sleeping. The gate guarantees at most one
+/// accepted full probe per group key per `fullProbeInterval`; the caller
+/// schedules that one with a trailing delay so a burst collapses into a
+/// single probe. DPI-only probes get the same treatment with a short window.
+///
+/// Pure value type: tests drive `now` explicitly, no hardware needed.
+public struct NotificationProbeGate: Equatable, Sendable {
+    /// Minimum spacing between accepted full-metadata probes per group (30 s).
+    public var fullProbeInterval: TimeInterval
+    /// Minimum spacing between accepted DPI-only probes per group (1 s).
+    public var fastProbeInterval: TimeInterval
+
+    private var lastFullProbe: [String: TimeInterval]
+    private var lastFastProbe: [String: TimeInterval]
+
+    public init(fullProbeInterval: TimeInterval = 30, fastProbeInterval: TimeInterval = 1) {
+        self.fullProbeInterval = fullProbeInterval
+        self.fastProbeInterval = fastProbeInterval
+        self.lastFullProbe = [:]
+        self.lastFastProbe = [:]
+    }
+
+    /// `true` at most once per `fullProbeInterval` for a group key.
+    public mutating func shouldFullProbe(groupKey: String, now: TimeInterval) -> Bool {
+        guard isAllowed(lastFullProbe[groupKey], now: now, interval: fullProbeInterval) else { return false }
+        lastFullProbe[groupKey] = now
+        return true
+    }
+
+    /// `true` at most once per `fastProbeInterval` for a group key.
+    public mutating func shouldFastProbe(groupKey: String, now: TimeInterval) -> Bool {
+        guard isAllowed(lastFastProbe[groupKey], now: now, interval: fastProbeInterval) else { return false }
+        lastFastProbe[groupKey] = now
+        return true
+    }
+
+    /// Drops the remembered windows for a disconnected group.
+    public mutating func forget(groupKey: String) {
+        lastFullProbe.removeValue(forKey: groupKey)
+        lastFastProbe.removeValue(forKey: groupKey)
+    }
+
+    public mutating func removeAll() {
+        lastFullProbe.removeAll()
+        lastFastProbe.removeAll()
+    }
+
+    private func isAllowed(_ last: TimeInterval?, now: TimeInterval, interval: TimeInterval) -> Bool {
+        guard let last else { return true }
+        return now - last >= interval
     }
 }

@@ -46,7 +46,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             .removeDuplicates()
             .sink { [weak self] _ in self?.setupMainMenu() }
             .store(in: &cancellables)
+        // Menu-bar-only is a live setting: switching it must not need a
+        // restart (the status item and the dashboard work either way).
+        viewModel?.$settings
+            .map(\.menuBarOnly)
+            .removeDuplicates()
+            .sink { [weak self] menuBarOnly in
+                self?.applyActivationPolicy(menuBarOnly: menuBarOnly)
+            }
+            .store(in: &cancellables)
         setupStatusItem()
+    }
+
+    /// `.accessory` = no Dock icon, no app menu, no Cmd-Tab entry; the status
+    /// item and the dashboard keep working. `.regular` is the normal app.
+    private func applyActivationPolicy(menuBarOnly: Bool) {
+        NSApp.setActivationPolicy(menuBarOnly ? .accessory : .regular)
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -278,7 +293,11 @@ enum FluxHIDMain {
     static func main() {
         let application = NSApplication.shared
         application.delegate = delegate
-        application.setActivationPolicy(.regular)
+        // Read the stored preference before the app registers itself with the
+        // Dock: starting as `.regular` and switching a moment later makes the
+        // icon flash.
+        let menuBarOnly = SettingsStore().load().menuBarOnly
+        application.setActivationPolicy(menuBarOnly ? .accessory : .regular)
         application.run()
     }
 }

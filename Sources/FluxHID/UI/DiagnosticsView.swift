@@ -16,6 +16,8 @@ struct DiagnosticsView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 permissionsCard
+                inputTimingCard
+                pointerCard
                 menuBarBatteryCard
                 driversCard
                 icueConflictCard
@@ -26,6 +28,178 @@ struct DiagnosticsView: View {
             .padding(24)
         }
         .navigationTitle(viewModel.tr("tab.diagnostics"))
+    }
+
+    // MARK: - Input timing
+
+    private var inputTimingCard: some View {
+        let telemetry = viewModel.tapTelemetry
+        return FluxCard(title: viewModel.tr("diag.inputSection"), symbol: "timer") {
+            row(
+                label: viewModel.tr("diag.tapLatency"),
+                value: String(
+                    format: "%.0f µs / %.0f µs / %.0f µs",
+                    telemetry.averageMicros,
+                    telemetry.p99Micros,
+                    telemetry.maxMicros
+                )
+            )
+            row(
+                label: viewModel.tr("diag.tapRate"),
+                value: String(format: "%.0f/s", telemetry.eventsPerSecond)
+            )
+            row(
+                label: viewModel.tr("diag.tapPassed"),
+                value: "\(telemetry.passedCount)"
+            )
+            row(
+                label: viewModel.tr("diag.tapSwallowed"),
+                value: "\(chatterSwallowed(telemetry)) / \(guardSwallowed(telemetry)) / \(bindingSwallowed(telemetry))"
+            )
+            Text(viewModel.tr("diag.tapHint"))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+
+            Divider()
+            selfTestRow
+        }
+    }
+
+    /// End-to-end check of the tap: the user presses something, the app
+    /// verifies the event actually arrived and how long it took.
+    @ViewBuilder
+    private var selfTestRow: some View {
+        switch viewModel.inputSelfTest {
+        case .idle:
+            HStack {
+                Text(viewModel.tr("diag.selfTest"))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button(viewModel.tr("diag.selfTestStart")) {
+                    viewModel.startInputSelfTest()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
+        case .running:
+            HStack(spacing: 8) {
+                ProgressView()
+                    .controlSize(.small)
+                Text(viewModel.tr("diag.selfTestPrompt"))
+                    .font(.callout)
+                Spacer()
+                Button(viewModel.tr("diag.selfTestCancel")) {
+                    viewModel.cancelInputSelfTest()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
+        case .passed(let elapsedMs, let averageMicros):
+            resultRow(
+                text: viewModel.tr("diag.selfTestPassed", Int(elapsedMs), String(format: "%.0f", averageMicros)),
+                systemImage: "checkmark.circle.fill",
+                color: .green
+            )
+        case .failedNoTap:
+            resultRow(
+                text: viewModel.tr("diag.selfTestNoTap"),
+                systemImage: "xmark.circle.fill",
+                color: .red
+            )
+        case .failedNoEvent:
+            resultRow(
+                text: viewModel.tr("diag.selfTestNoEvent"),
+                systemImage: "exclamationmark.triangle.fill",
+                color: .orange
+            )
+        }
+    }
+
+    private func resultRow(text: String, systemImage: String, color: Color) -> some View {
+        HStack(spacing: 8) {
+            Label(text, systemImage: systemImage)
+                .font(.callout)
+                .foregroundStyle(color)
+            Spacer()
+            Button(viewModel.tr("diag.selfTestAgain")) {
+                viewModel.startInputSelfTest()
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+        }
+    }
+
+    private func chatterSwallowed(_ telemetry: TapTelemetry) -> Int {
+        telemetry.swallowedByReason[.chatter] ?? 0
+    }
+
+    private func guardSwallowed(_ telemetry: TapTelemetry) -> Int {
+        telemetry.swallowedByReason[.guardWindow] ?? 0
+    }
+
+    private func bindingSwallowed(_ telemetry: TapTelemetry) -> Int {
+        telemetry.swallowedByReason[.binding] ?? 0
+    }
+
+    // MARK: - Pointer settings
+
+    private var pointerCard: some View {
+        let status = viewModel.pointerStatus
+        return FluxCard(title: viewModel.tr("diag.pointerSection"), symbol: "cursorarrow.motionlines") {
+            row(
+                label: viewModel.tr("diag.pointerCurrent"),
+                value: pointerDescription(status?.current)
+            )
+            row(
+                label: viewModel.tr("diag.pointerOriginals"),
+                value: status?.originals.map(pointerDescription) ?? viewModel.tr("diag.pointerUnknown")
+            )
+            HStack {
+                Label(
+                    status?.isOwnedByFluxHID == true
+                        ? viewModel.tr("diag.pointerOwned")
+                        : viewModel.tr("diag.pointerNotOwned"),
+                    systemImage: status?.isOwnedByFluxHID == true ? "arrow.triangle.2.circlepath" : "checkmark.circle"
+                )
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                Spacer()
+                Button(viewModel.tr("diag.pointerRestore")) {
+                    viewModel.restorePointerSettings()
+                }
+                .disabled(status?.canRestoreOriginals != true)
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                Button(viewModel.tr("diag.pointerResetDefaults")) {
+                    viewModel.resetPointerSettingsToSystemDefaults()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
+            Text(viewModel.tr("diag.pointerHint"))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private func pointerDescription(_ snapshot: PointerSettingsSnapshot?) -> String {
+        guard let snapshot, !snapshot.isEmpty else { return viewModel.tr("diag.pointerUnknown") }
+        let acceleration = snapshot.linear == true
+            ? viewModel.tr("diag.pointerOff")
+            : viewModel.tr("diag.pointerOn")
+        let speed = snapshot.scaling.map { String(format: "%.2f", $0) } ?? viewModel.tr("diag.pointerUnknown")
+        return "\(acceleration) · \(speed)"
+    }
+
+    private func row(label: String, value: String) -> some View {
+        HStack {
+            Text(label)
+                .foregroundStyle(.secondary)
+            Spacer()
+            Text(value)
+                .font(.callout.monospacedDigit())
+                .textSelection(.enabled)
+        }
     }
 
     private var permissionsCard: some View {
@@ -289,6 +463,19 @@ struct DiagnosticsView: View {
                 in: 5...50,
                 step: 5
             )
+
+            Divider()
+            HStack {
+                Text(viewModel.tr("diag.hardwareRestoreHint"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button(viewModel.tr("diag.hardwareRestore")) {
+                    viewModel.restoreHardwareModes()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
         }
     }
 

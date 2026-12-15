@@ -32,8 +32,12 @@ final class NavigationRoutingTests: XCTestCase {
         passthrough.sideButtonForward = MouseButtonBinding(action: .passthrough)
         let interceptor = InputInterceptor(profile: passthrough, macros: [])
 
-        // Before push: passthrough leaks through.
+        // Before push: passthrough leaks through. Its release is delivered
+        // too (2026-12 pairing fix: a delivered press always gets its
+        // release, otherwise apps are left with a stuck button), which also
+        // closes the pair before the profile swap below.
         XCTAssertNotNil(interceptor.handleOtherMouseEventForTesting(type: .otherMouseDown, event: otherMouseEvent(buttonNumber: 3)))
+        XCTAssertNotNil(interceptor.handleOtherMouseEventForTesting(type: .otherMouseUp, event: otherMouseEvent(buttonNumber: 3, down: false)))
 
         var navigating = DeviceProfile()
         navigating.sideButtonBack = MouseButtonBinding(action: .nativeSwipeBack)

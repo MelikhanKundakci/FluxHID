@@ -1,5 +1,172 @@
 # Changelog
 
+## Unreleased
+
+Gaming-session bugfix release. Fixes the three symptoms reported on a
+K65 PLUS Wireless + Ironclaw WL SE setup: keyboard ghost/missing
+keystrokes, side-button latency and missed presses, and a wireless
+keyboard draining faster than it should.
+
+### Input path: latency, ghost keystrokes, lost keystrokes
+- The `CGEventTap` now runs on its own high-priority thread instead of
+  the main run loop. Every keystroke and side-button press previously
+  waited behind SwiftUI rendering, HID callbacks and other main-thread
+  work — and a tap whose callback is slow gets disabled by macOS, which
+  is exactly when input seems to "stop".
+- Anti-chatter now catches the most common ghost pattern: a duplicate
+  key-down that arrives *after* the release (`down → up → down`) within
+  30 ms. The filter only compared key-downs with each other, so a bounce
+  slipped through whenever the first down was older than the threshold.
+  Key releases are never blocked.
+- Side buttons are no longer dropped during the transition guard
+  (launch, device re-enumeration, mode switch). Inside the window a
+  press is verified against the physical HID button state and executes
+  if it is real; the window is capped at 2 s instead of stacking 2.5–3 s
+  windows that silently ate every click.
+- No synchronous IOKit query remains on the steady-state tap path (it
+  was paid on every side-button press and could block on the HID stack).
+- Bound actions that only post a synthetic event (Back/Forward, system
+  shortcuts, recorded shortcuts) run inline in the callback instead of
+  behind an extra queue hop.
+- Back/Forward resolution (frontmost app + active layout key codes) is
+  cached and refreshed on app/layout changes instead of being recomputed
+  per click, including a `DispatchQueue.main.sync` hop.
+- A button whose press reached the system always gets its release
+  delivered, so no more stuck middle/side button after a guard window.
+
+### Battery: fewer radio wake-ups for wireless devices
+- Device notifications no longer trigger a *full metadata* probe each.
+  Bragi status notifications are emitted when a wireless device
+  wakes/sleeps; answering each one with a firmware/battery/mode probe
+  woke the device again — a wake loop that kept the keyboard awake.
+  Full probes are now gated to one per group per 30 s (trailing,
+  coalesced) and DPI probes to one per group per second.
+- Battery properties (`batteryLevel`/`batteryStatus`) are cached for
+  300 s (30 s while charging) instead of being read on every poll; the
+  last known value keeps being reported.
+- The DPI sync poll dropped from a fixed 2 s to an adaptive cadence:
+  5 s while FluxHID is frontmost and the user is active, 20 s in the
+  background, suspended when the display is off or the user has been
+  idle for 120 s.
+- Display sleep (screen lock/saver, not just system sleep) now stops all
+  periodic HID timers, suspends the software-mode keep-alive and puts
+  Bragi devices back into hardware mode so their firmware can sleep.
+  Wake restores timers, thumbwheel diversion and lighting with a single
+  coalesced refresh instead of two mode switches.
+- Keep-alive also stops after 5 minutes of idleness and re-asserts
+  software mode/lighting when input resumes (wireless extras can take up
+  to 15 s to come back afterwards).
+- K65 detection also accepts the 2.4 GHz receiver (`0x2B07`) and the
+  Bluetooth identity (`0x1BEE`) so a child reporting its receiver's PID
+  still gets the hardware-lighting path.
+- The iCUE process scan (`/bin/ps` over the full process table) runs at
+  most once a minute instead of every 5 s.
+
+### Pointer settings are no longer left mutated
+- Mouse acceleration/sensitivity are written to the **global** macOS
+  preference domain (`com.apple.mouse.linear`, `com.apple.mouse.scaling`),
+  so they outlive the app and also affect the trackpad. FluxHID now
+  snapshots the values it replaces, puts them back on quit, and never
+  overwrites a change the user made in System Settings meanwhile.
+- Diagnostics gained a "Pointer Acceleration & Speed" card with the
+  current values, the recorded originals and two escape hatches
+  ("Restore Pointer Settings", "Use macOS Defaults" for systems whose
+  originals were already overwritten by an older build).
+
+### Firmware sleep timeout now persists
+- The per-device sleep timer (`sleepMode`) was sent to the device but
+  never saved, so every restart reverted to the firmware default. It is
+  now stored per device in the profile and re-applied on connect and on
+  profile switch — the strongest battery lever of all, because the
+  device finally sleeps on its own.
+
+### Diagnostics: make input latency measurable
+- The Diagnostics tab shows tap callback timing (average / p99 / max),
+  events per second and — most useful for "my side button did nothing" —
+  *why* events were dropped (anti-chatter / transition guard / bound
+  action).
+
+### Active profile is re-applied on connect
+- Until now the profile reached the hardware only when it was switched or
+  edited, so after a restart the UI showed "solid, 100 %" while the
+  keyboard still ran its firmware effect. Lighting and (only on a real
+  mismatch) the DPI stage are re-asserted on the first attach, once per
+  device. Polling rate is deliberately *not* forced — see below.
+
+### Polling rate is surfaced, not forced
+- The mouse card now flags a mismatch between the rate the hardware
+  reports and the profile rate, with a one-click "Apply Profile Rate".
+  125 Hz means ~8 ms of input latency versus ~1 ms at 1000 Hz — the most
+  common "my mouse feels laggy" cause that has nothing to do with this
+  app. On a wireless mouse the high rate is a battery trade-off, so it is
+  never applied silently (read-only firmware hides the button).
+
+### Side buttons in games
+- New one-click action in the mouse button card: "Side Buttons for
+  Games" stores a per-device passthrough binding for mouse4/mouse5, so a
+  game can bind them instead of FluxHID replacing them with Back/Forward.
+
+### Input attribution window
+- Per-device button bindings no longer expire 350 ms after the last
+  mouse movement; the window is 1 s and falls back to the only attached
+  mouse when there is just one.
+
+### Menu-bar-only mode
+- New "Menu Bar Only" switch: the app runs as a background agent without
+  a Dock icon or app menu (`.accessory`), while the menu bar item and the
+  dashboard keep working. Meant for a driver that should feel like a
+  system service. Applied live, and read before the app registers with
+  the Dock so the icon does not flash on launch.
+
+### Login item tells the truth
+- The "Launch at Login" toggle only reflected the stored preference. macOS
+  can require approval (or the user disables the login item in System
+  Settings) — then the driver silently does not start after a reboot and
+  the side buttons are Back/Forward again. The UI now reads
+  `SMAppService.status`, warns when approval is missing, offers a button
+  to the login items pane, and logs the problem once at launch.
+
+### Input self-test
+- Diagnostics can verify the whole input path on demand: press a key or a
+  side button within 10 s and the app reports whether the event reached
+  the tap, after how long, and at which average handling cost. Also
+  distinguishes "tap not active" from "no event arrived".
+
+### Profile switches no longer reset DPI to stage 1
+- Activating a profile (including the automatic app-linked switch)
+  force-applied the profile's *first* DPI stage. It now re-asserts the
+  stage the mouse is actually on, so switching apps no longer changes
+  sensitivity mid-session.
+
+### Battery: drain rate and remaining time
+- The overview shows "≈ 4.2 %/h · ~12 h left" per device from a short
+  in-memory history (samples every 10 min, kept for 48 h). Charging and
+  flat segments are reported as unknown instead of as a wrong estimate.
+
+### Less radio traffic per poll
+- The periodic metadata poll no longer re-reads the four DPI properties
+  of Bragi mice (the DPI sync timer and the notification-triggered fast
+  probe already do), and the Logitech SmartShift sync is skipped while
+  the user is idle — it woke the mouse's radio every 2 s for a setting
+  nobody changes while away.
+
+### Emergency hardware-mode restore
+- Diagnostics has a "Restore Hardware Mode" button that hands lighting
+  and vendor buttons back to the device firmware, for the case where a
+  force-quit left a device host-driven.
+
+### Bug-report dump
+- The GitHub dump now includes input-path telemetry (latency, swallow
+  reasons) and the pointer-settings state.
+
+### Verification
+- `swift test`: 204 tests, 0 failures (73 new regression tests covering
+  the chatter bounce patterns, the side-button guard/pairing behaviour,
+  the polling cadence, the battery cache, the notification gate, pointer
+  settings snapshot/restore, the telemetry accounting, the profile↔hardware
+  sync decisions, the mouse attribution fallback, the battery trend maths,
+  the menu-bar setting and the diagnostics report).
+
 ## v1.0.10 (2026-12-12)
 
 License and attribution release. FluxHID is now licensed under the

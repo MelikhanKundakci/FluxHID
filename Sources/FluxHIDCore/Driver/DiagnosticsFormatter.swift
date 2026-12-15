@@ -19,7 +19,11 @@ public enum DiagnosticsFormatter {
         devices: [PeripheralState],
         hubWarnings: [USBHubWarning],
         icueStatus: ICUEStatus,
-        appVersion: String? = nil
+        appVersion: String? = nil,
+        /// Optional input-path telemetry (tap latency + swallow reasons).
+        inputTelemetry: TapTelemetry? = nil,
+        /// Optional pointer-settings state (acceleration override).
+        pointerStatus: PointerSettingsStatus? = nil
     ) -> String {
         let appVersion = appVersion ?? bundleAppVersion
         let osVersion = ProcessInfo.processInfo.operatingSystemVersionString
@@ -77,6 +81,43 @@ public enum DiagnosticsFormatter {
             if !icueStatus.systemExtensions.isEmpty {
                 lines.append("- DriverKit extensions: \(icueStatus.systemExtensions.count) active")
             }
+        }
+
+        if let inputTelemetry {
+            lines.append("")
+            lines.append("#### Input Path")
+            lines.append(
+                String(
+                    format: "- Tap callback: avg %.0f µs | p99 %.0f µs | max %.0f µs | %.0f events/s",
+                    inputTelemetry.averageMicros,
+                    inputTelemetry.p99Micros,
+                    inputTelemetry.maxMicros,
+                    inputTelemetry.eventsPerSecond
+                )
+            )
+            let chatter = inputTelemetry.swallowedByReason[.chatter] ?? 0
+            let guardWindow = inputTelemetry.swallowedByReason[.guardWindow] ?? 0
+            let binding = inputTelemetry.swallowedByReason[.binding] ?? 0
+            lines.append(
+                "- Events: \(inputTelemetry.eventCount) | passed: \(inputTelemetry.passedCount) | " +
+                "swallowed — chatter: \(chatter), guard/phantom: \(guardWindow), binding: \(binding)"
+            )
+        }
+
+        if let pointerStatus {
+            lines.append("")
+            lines.append("#### Pointer Settings")
+            lines.append(
+                "- Current: acceleration \(pointerStatus.current.linear == true ? "off (linear)" : "on") | " +
+                "scaling \(pointerStatus.current.scaling.map { String(format: "%.2f", $0) } ?? "n/a")"
+            )
+            if let originals = pointerStatus.originals {
+                lines.append(
+                    "- Recorded originals: acceleration \(originals.linear == true ? "off (linear)" : "on") | " +
+                    "scaling \(originals.scaling.map { String(format: "%.2f", $0) } ?? "n/a")"
+                )
+            }
+            lines.append("- Written by FluxHID: \(pointerStatus.isOwnedByFluxHID ? "yes" : "no")")
         }
 
         return lines.joined(separator: "\n")

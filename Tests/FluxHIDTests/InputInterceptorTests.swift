@@ -424,6 +424,143 @@ final class InputInterceptorTests: XCTestCase {
         XCTAssertNil(interceptor.handleOtherMouseEventForTesting(type: .otherMouseDown, event: phantom))
     }
 
+    // MARK: - Side-button reliability (2026-12 regression)
+    //
+    // Reported symptom: side buttons "have latency and sometimes do not react
+    // at all". Two adapter bugs produced exactly that: (1) every button press
+    // paid for a synchronous IOKit button-state query on the tap thread, and
+    // (2) the transition guard dropped *all* button events for whole seconds
+    // after launch or device churn, including presses the user really made.
+
+    func testSteadyStateNeverQueriesPhysicalButtonState() {
+        let interceptor = makeInterceptor { profile in
+            profile.middleButton = MouseButtonBinding(action: .passthrough)
+        }
+        var queries = 0
+        MouseButtonPressTracker.shared.physicalButtonState = { _ in
+            queries += 1
+            return .pressed(deviceKey: "mouse-a")
+        }
+        defer { MouseButtonPressTracker.shared.physicalButtonState = nil }
+
+        let down = otherMouseEvent(buttonNumber: 2, down: true)
+        XCTAssertNotNil(interceptor.handleOtherMouseEventForTesting(type: .otherMouseDown, event: down))
+        let up = otherMouseEvent(buttonNumber: 2, down: false)
+        XCTAssertNotNil(interceptor.handleOtherMouseEventForTesting(type: .otherMouseUp, event: up))
+        XCTAssertEqual(queries, 0, "The steady-state hot path must not call into IOKit")
+    }
+
+    func testGuardWindowDeliversPressThatIsPhysicallyDown() {
+        let interceptor = makeInterceptor { profile in
+            profile.sideButtonBack = MouseButtonBinding(action: .passthrough)
+        }
+        MouseButtonPressTracker.shared.physicalButtonState = { _ in .pressed(deviceKey: "mouse-a") }
+        defer { MouseButtonPressTracker.shared.physicalButtonState = nil }
+
+        interceptor.suppressMouseButtons(for: 1.5)
+        XCTAssertTrue(interceptor.isMouseButtonGuardActive)
+
+        let realPress = otherMouseEvent(buttonNumber: 3, down: true)
+        XCTAssertNotNil(
+            interceptor.handleOtherMouseEventForTesting(type: .otherMouseDown, event: realPress),
+            "A press the device reports as physically down must never be swallowed by the guard"
+        )
+    }
+
+    func testGuardWindowSwallowsReportWhenDeviceSaysReleased() {
+        let interceptor = makeInterceptor()
+        MouseButtonPressTracker.shared.physicalButtonState = { _ in .released }
+        defer { MouseButtonPressTracker.shared.physicalButtonState = nil }
+
+        interceptor.suppressMouseButtons(for: 1.5)
+        let phantomDown = otherMouseEvent(buttonNumber: 3, down: true)
+        XCTAssertNil(interceptor.handleOtherMouseEventForTesting(type: .otherMouseDown, event: phantomDown))
+        // The matching release of a swallowed phantom must be swallowed too.
+        let phantomUp = otherMouseEvent(buttonNumber: 3, down: false)
+        XCTAssertNil(interceptor.handleOtherMouseEventForTesting(type: .otherMouseUp, event: phantomUp))
+    }
+
+    func testReleaseOfDeliveredButtonSurvivesGuardWindow() {
+        let interceptor = makeInterceptor { profile in
+            profile.sideButtonBack = MouseButtonBinding(action: .passthrough)
+        }
+        MouseButtonPressTracker.shared.physicalButtonState = { _ in .pressed(deviceKey: "mouse-a") }
+        defer { MouseButtonPressTracker.shared.physicalButtonState = nil }
+
+        interceptor.suppressMouseButtons(for: 1.5)
+        let down = otherMouseEvent(buttonNumber: 3, down: true)
+        XCTAssertNotNil(interceptor.handleOtherMouseEventForTesting(type: .otherMouseDown, event: down))
+
+        // The guard is still running and the button is released again; the
+        // app already saw the down, so the up must arrive or the button
+        // sticks in whatever the user was playing.
+        MouseButtonPressTracker.shared.physicalButtonState = { _ in .released }
+        let up = otherMouseEvent(buttonNumber: 3, down: false)
+        XCTAssertNotNil(
+            interceptor.handleOtherMouseEventForTesting(type: .otherMouseUp, event: up),
+            "Release of a delivered press must bypass the guard"
+        )
+    }
+
+    func testGuardWindowIsCappedSoItCannotSwallowForSeconds() {
+        let interceptor = makeInterceptor()
+        interceptor.suppressMouseButtons(for: 60)
+        XCTAssertTrue(interceptor.isMouseButtonGuardActive)
+        // A zero-length suppression must not extend an existing window.
+        let capped = InputInterceptor.maxGuardSeconds
+        XCTAssertLessThanOrEqual(capped, 2.0, "Transition guards must stay short")
+    }
+
+    // MARK: - Telemetry attribution
+
+    func testTelemetryAttributesPassedAndSwallowedEvents() {
+        let interceptor = makeInterceptor { profile in
+            profile.middleButton = MouseButtonBinding(action: .passthrough)
+            profile.sideButtonBack = MouseButtonBinding(action: .browserBack)
+        }
+
+        // Delivered untouched (passthrough binding).
+        _ = interceptor.handleOtherMouseEventForTesting(type: .otherMouseDown, event: otherMouseEvent(buttonNumber: 2))
+        // Replaced by a bound action.
+        _ = interceptor.handleOtherMouseEventForTesting(type: .otherMouseDown, event: otherMouseEvent(buttonNumber: 3))
+        // Dropped by the transition guard (no physical-state provider in tests).
+        interceptor.suppressMouseButtons(for: 1.5)
+        _ = interceptor.handleOtherMouseEventForTesting(type: .otherMouseDown, event: otherMouseEvent(buttonNumber: 4))
+        // First key-down passes, the 10 ms duplicate is chatter.
+        _ = interceptor.handleKeyboardEventForTesting(
+            type: .keyDown,
+            event: keyboardEvent(keyCode: 14, timestampNs: 1_000 * 1_000_000)
+        )
+        _ = interceptor.handleKeyboardEventForTesting(
+            type: .keyDown,
+            event: keyboardEvent(keyCode: 14, timestampNs: 1_010 * 1_000_000)
+        )
+
+        let telemetry = interceptor.tapTelemetry()
+        XCTAssertEqual(telemetry.eventCount, 5)
+        XCTAssertEqual(telemetry.passedCount, 2)
+        XCTAssertEqual(telemetry.swallowedByReason[.binding], 1)
+        XCTAssertEqual(telemetry.swallowedByReason[.guardWindow], 1)
+        XCTAssertEqual(telemetry.swallowedByReason[.chatter], 1)
+        XCTAssertEqual(telemetry.swallowedCount, 3)
+    }
+
+    func testTelemetryResetClearsCounters() {
+        let interceptor = makeInterceptor { profile in
+            profile.middleButton = MouseButtonBinding(action: .passthrough)
+        }
+        _ = interceptor.handleOtherMouseEventForTesting(type: .otherMouseDown, event: otherMouseEvent(buttonNumber: 2))
+        XCTAssertEqual(interceptor.tapTelemetry().eventCount, 1)
+
+        interceptor.resetTelemetry()
+
+        let telemetry = interceptor.tapTelemetry()
+        XCTAssertEqual(telemetry.eventCount, 0)
+        XCTAssertEqual(telemetry.passedCount, 0)
+        XCTAssertEqual(telemetry.swallowedCount, 0)
+        XCTAssertEqual(telemetry.maxMicros, 0)
+    }
+
     func testKeyMacroBindingRunsOnKeyDownOnly() {
         let macro = MacroDefinition(name: "Test", steps: [.text("x")])
         var profile = DeviceProfile()

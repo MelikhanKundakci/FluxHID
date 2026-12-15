@@ -23,6 +23,7 @@ public final class MouseButtonPressTracker: @unchecked Sendable {
     private let lock = NSLock()
     private var lastDeviceKey: String?
     private var lastTimestamp: CFAbsoluteTime = 0
+    private var soleDeviceKey: String?
     /// Authoritative physical button state, installed by the HID manager.
     public var physicalButtonState: ((Int64) -> PhysicalButtonState)?
 
@@ -35,13 +36,26 @@ public final class MouseButtonPressTracker: @unchecked Sendable {
         lock.unlock()
     }
 
-    /// Device key of the mouse that reported input within `maxAge`.
-    public func recentDeviceKey(maxAge: TimeInterval = 0.35) -> String? {
+    /// Installed by the manager: the key of the only attached mouse, or
+    /// `nil` when several are connected.
+    ///
+    /// With a single mouse there is nothing to disambiguate, so per-device
+    /// bindings must not stop applying just because the mouse has been idle
+    /// for a moment (the old 350 ms window did exactly that).
+    public func setSoleDeviceKey(_ key: String?) {
+        lock.lock()
+        soleDeviceKey = key
+        lock.unlock()
+    }
+
+    /// Device key of the mouse that reported input within `maxAge`, falling
+    /// back to the only attached mouse when nothing moved recently.
+    public func recentDeviceKey(maxAge: TimeInterval = 1.0) -> String? {
         lock.lock()
         defer { lock.unlock() }
-        guard let key = lastDeviceKey, CFAbsoluteTimeGetCurrent() - lastTimestamp <= maxAge else {
-            return nil
+        if let key = lastDeviceKey, CFAbsoluteTimeGetCurrent() - lastTimestamp <= maxAge {
+            return key
         }
-        return key
+        return soleDeviceKey
     }
 }

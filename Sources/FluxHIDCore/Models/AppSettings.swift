@@ -80,6 +80,10 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var lowBatteryAlertsEnabled: Bool
     public var lowBatteryAlertThreshold: Int
     public var launchAtLogin: Bool
+    /// Menu-bar-only mode: the app runs as a background agent without a Dock
+    /// icon or app menu. Meant for a driver that should feel like a system
+    /// service rather than an application.
+    public var menuBarOnly: Bool
     public var pollIntervalSeconds: Int
     public var menuBarBatteryDisplay: MenuBarBatteryDisplay
     public var menuBarSelectedDeviceIDs: [String]
@@ -93,6 +97,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         case lowBatteryAlertsEnabled
         case lowBatteryAlertThreshold
         case launchAtLogin
+        case menuBarOnly
         case pollIntervalSeconds
         case menuBarBatteryDisplay
         case menuBarSelectedDeviceIDs
@@ -107,6 +112,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         lowBatteryAlertsEnabled: Bool = true,
         lowBatteryAlertThreshold: Int = 15,
         launchAtLogin: Bool = false,
+        menuBarOnly: Bool = false,
         pollIntervalSeconds: Int = 30,
         menuBarBatteryDisplay: MenuBarBatteryDisplay = .allDevices,
         menuBarSelectedDeviceIDs: [String] = []
@@ -120,6 +126,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         self.lowBatteryAlertsEnabled = lowBatteryAlertsEnabled
         self.lowBatteryAlertThreshold = lowBatteryAlertThreshold
         self.launchAtLogin = launchAtLogin
+        self.menuBarOnly = menuBarOnly
         self.pollIntervalSeconds = pollIntervalSeconds
         self.menuBarBatteryDisplay = menuBarBatteryDisplay
         self.menuBarSelectedDeviceIDs = menuBarSelectedDeviceIDs
@@ -138,6 +145,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         self.lowBatteryAlertsEnabled = try container.decodeIfPresent(Bool.self, forKey: .lowBatteryAlertsEnabled) ?? true
         self.lowBatteryAlertThreshold = try container.decodeIfPresent(Int.self, forKey: .lowBatteryAlertThreshold) ?? 15
         self.launchAtLogin = try container.decodeIfPresent(Bool.self, forKey: .launchAtLogin) ?? false
+        self.menuBarOnly = try container.decodeIfPresent(Bool.self, forKey: .menuBarOnly) ?? false
         self.pollIntervalSeconds = try container.decodeIfPresent(Int.self, forKey: .pollIntervalSeconds) ?? 30
         self.menuBarBatteryDisplay = try container.decodeIfPresent(MenuBarBatteryDisplay.self, forKey: .menuBarBatteryDisplay) ?? .allDevices
         self.menuBarSelectedDeviceIDs = try container.decodeIfPresent([String].self, forKey: .menuBarSelectedDeviceIDs) ?? []

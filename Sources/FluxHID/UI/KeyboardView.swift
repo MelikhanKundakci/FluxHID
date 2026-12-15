@@ -26,7 +26,6 @@ struct KeyboardView: View {
     @ObservedObject var viewModel: AppViewModel
     @State private var subTab: KeyboardSubTab = .chatter
     @State private var selectedKeyboardID: String?
-    @State private var selectedSleepMinutes: Int = 15
     @State private var remapFromKey: UInt16 = 57 // Caps Lock
     @State private var remapToKey: UInt16 = 53   // Escape
     @State private var newKeyMacroKey: UInt16 = 115 // Home
@@ -252,9 +251,8 @@ struct KeyboardView: View {
                             Text(viewModel.tr("kb.sleepTimer"))
                             Spacer()
                             Picker("", selection: Binding(
-                                get: { selectedSleepMinutes },
+                                get: { viewModel.sleepTimeoutMinutes(for: kb) ?? 15 },
                                 set: { mins in
-                                    selectedSleepMinutes = mins
                                     viewModel.setSleepTimeout(minutes: mins, for: kb)
                                 }
                             )) {
@@ -263,6 +261,13 @@ struct KeyboardView: View {
                                 Text(viewModel.tr("kb.sleepMin", 15)).tag(15)
                                 Text(viewModel.tr("kb.sleepMin", 30)).tag(30)
                                 Text(viewModel.tr("kb.sleepMin", 60)).tag(60)
+                                // Imported profiles may carry a value outside
+                                // the offered presets; keep it selectable
+                                // instead of showing an empty picker.
+                                if let stored = viewModel.sleepTimeoutMinutes(for: kb),
+                                   ![0, 5, 15, 30, 60].contains(stored) {
+                                    Text(viewModel.tr("kb.sleepMin", stored)).tag(stored)
+                                }
                             }
                             .labelsHidden()
                             .frame(maxWidth: 160)

@@ -41,8 +41,8 @@ Rules:
 | `@MainActor` (`FluxHIDStore`, AppViewModel today) | `AppSettings` (single writable truth), UI mirrors | Settings mutation, engine pushes, permission/status UI | Block on IOKit; read HID state without snapshot |
 | HID RunLoop thread (`dev.fluxhid.iohid`) | `IOHIDManager` matching, device match/remove, report callbacks | Cheap bookkeeping, enqueue to `workQueue` | Synchronous HID exchanges; blocking consumer callbacks |
 | `workQueue` (`dev.fluxhid.hid.work`) | All HID transactions, timers (poll, DPI-sync, RGB), probing, `currentDevices` write-back | Sequential `exchange()` sequences, timer handlers | — |
-| CGEventTap callback (main RunLoop) | Nothing persistent; reads lock-guarded snapshot copies | Synchronous decision only: snapshot → evaluate → mutate/return | `await`, `@MainActor` hops, `main.sync`, blocking I/O — macOS disables the tap (`tapDisabledByTimeout`) |
-| `actionQueue` / Macro queue | Posting side effects (navigation, macros, shortcuts) | `CGEvent` posting, HIToolbox lookup (via `main.sync` hop *off* the tap) | Touch tap state directly |
+| CGEventTap callback (own `dev.fluxhid.eventtap` thread) | Nothing persistent; reads lock-guarded snapshot copies | Synchronous decision only: snapshot → evaluate → mutate/return, plus `CGEvent`-only posts (shortcuts, Back/Forward) | AppKit/TIS lookups, `await`, `@MainActor` hops, `main.sync`, queue hops, synchronous IOKit per event — macOS disables the tap (`tapDisabledByTimeout`) |
+| `actionQueue` / Macro queue | Side effects that need AppKit, another process, or waiting (media keys via `NSEvent`, macros, launching apps/URLs) | `CGEvent` posting, HIToolbox lookup (cached, see §4c) | Touch tap state directly |
 
 Engine snapshots are derived read-models, pushed by the store/coordinator
 (`InputInterceptor` profile+macros copy, manager `activeRGBConfig` /
@@ -131,18 +131,26 @@ on `.v5` until needed.
   `KeyShortcut` or an open target (app path, bundle ID or URL). The engine
   emits dedicated side effects; the interceptor posts the shortcut (tagged
   as synthetic) or opens the target. Vendor buttons use the same executor.
-- **Phantom validation:** mode switches and receiver re-enumeration can
-  produce button reports that no user click caused. Every standard mouse
-  interface exposes HID button elements; on an `otherMouseDown` the tap
-  reads those element values for all connected mice. If at least one
-  device exposes elements and none reports the button pressed, the event
-  is swallowed (phantom). Real clicks, including several rapid back
-  clicks, are never rate-limited. The manager resolves the pressed
-  device key this way too, which makes per-device bindings reliable.
-- **Transition guard:** the tap starts before HID interfaces open and stays
-  active (guarded) until hardware-mode restore finishes on quit. Side and
-  middle buttons are swallowed for 3 s after start and 2.5 s after a new
-  device, and around Bragi software/hardware mode writes.
+- **Phantom validation (transition windows only):** mode switches and
+  receiver re-enumeration can produce button reports that no user click
+  caused. Every standard mouse interface exposes HID button elements; while
+  a transition guard is active, an `otherMouseDown` is verified against
+  those element values. A report the device says is not pressed is
+  swallowed (phantom); a report the device confirms is pressed executes
+  normally and also supplies the device key for per-device bindings.
+  Outside the guard windows the hot path never queries IOKit — the old
+  unconditional query ran on every side-button press and could block on
+  the HID stack.
+- **Transition guard:** the tap starts before HID interfaces open. Side and
+  middle buttons are *verified* (not blindly dropped) for up to 2 s after
+  start, after a new device and around Bragi software/hardware mode
+  writes; the window is capped so presses cannot disappear for seconds. A
+  press that reached the system always gets its release delivered, so a
+  guard cannot leave a stuck button.
+- **Navigation resolution:** frontmost app and the active layout's
+  Back/Forward key codes are cached by `SmartNavigationDispatcher` and
+  refreshed on app activation and input-source changes, keeping AppKit and
+  HIToolbox off the input thread.
 - **Profile banner:** `ProfileSwitchBanner` shows a short non-activating
   panel under the menu bar on manual, app-linked or mouse-button profile
   changes.
