@@ -30,12 +30,38 @@ mkdir -p "$STAGING_DIR"
 cp -R "$APP_DIR" "$STAGING_DIR/FluxHID.app"
 ln -s /Applications "$STAGING_DIR/Applications"
 
-hdiutil create \
-    -volname "FluxHID" \
-    -srcfolder "$STAGING_DIR" \
-    -ov \
-    -format UDZO \
-    "$DMG_PATH"
+# `hdiutil create -srcfolder` intermittently fails with "Resource busy" on
+# CI runners (fseventsd/Spotlight still indexing the folder we just copied
+# into). That aborted the v1.1.0 release after the ZIP was already built, so
+# detach anything stale, flush the filesystem, and retry.
+if [[ -d "/Volumes/FluxHID" ]]; then
+    hdiutil detach "/Volumes/FluxHID" -force >/dev/null 2>&1 || true
+fi
+sync
+
+CREATED=0
+for ATTEMPT in 1 2 3; do
+    if hdiutil create \
+        -volname "FluxHID" \
+        -srcfolder "$STAGING_DIR" \
+        -ov \
+        -format UDZO \
+        "$DMG_PATH"; then
+        CREATED=1
+        break
+    fi
+    echo "hdiutil create failed (attempt ${ATTEMPT}/3); retrying…" >&2
+    rm -f "$DMG_PATH"
+    if [[ -d "/Volumes/FluxHID" ]]; then
+        hdiutil detach "/Volumes/FluxHID" -force >/dev/null 2>&1 || true
+    fi
+    sleep $((ATTEMPT * 3))
+done
+
+if [[ "$CREATED" != "1" ]]; then
+    echo "Error: hdiutil create failed after 3 attempts" >&2
+    exit 1
+fi
 
 rm -rf "$STAGING_DIR"
 (cd "$ROOT_DIR/dist" && shasum -a 256 "$DMG_NAME" > "${DMG_NAME}.sha256")
