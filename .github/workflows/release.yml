@@ -60,6 +60,39 @@ jobs:
           esac
           echo "Release $TAG (version $VERSION)"
 
+      - name: Extract release notes from CHANGELOG
+        id: notes
+        run: |
+          set -euo pipefail
+          python3 - "${{ steps.version.outputs.version }}" > "$RUNNER_TEMP/release-notes.md" <<'PY'
+          import pathlib
+          import sys
+
+          version = sys.argv[1]
+          out = []
+          inside = False
+          for line in pathlib.Path("CHANGELOG.md").read_text(encoding="utf-8").splitlines():
+              if line.startswith("## "):
+                  if inside:
+                      break
+                  if version in line:
+                      inside = True
+                      continue
+              if inside:
+                  out.append(line)
+          while out and not out[0].strip():
+              out.pop(0)
+          print("\n".join(out).strip())
+          PY
+          if [[ -s "$RUNNER_TEMP/release-notes.md" ]]; then
+            echo "path=$RUNNER_TEMP/release-notes.md" >> "$GITHUB_OUTPUT"
+            echo "Using CHANGELOG notes for ${{ steps.version.outputs.version }}:"
+            head -5 "$RUNNER_TEMP/release-notes.md"
+          else
+            echo "::warning::No CHANGELOG section for ${{ steps.version.outputs.version }}; falling back to generated notes."
+            echo "path=" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Import signing certificate (optional, stable TCC)
         if: env.HAS_SIGNING_CERT == 'true'
         env:
@@ -98,7 +131,10 @@ jobs:
           tag_name: ${{ steps.version.outputs.tag }}
           name: FluxHID ${{ steps.version.outputs.tag }}
           prerelease: ${{ steps.version.outputs.prerelease == 'true' }}
-          generate_release_notes: true
+          # Prefer the CHANGELOG section for the version (the repo has no PR
+          # history for GitHub to categorise); fall back to generated notes.
+          body_path: ${{ steps.notes.outputs.path }}
+          generate_release_notes: ${{ steps.notes.outputs.path == '' }}
           files: |
             dist/FluxHID-*-macOS-Universal.zip
             dist/FluxHID-*-macOS-Universal.zip.sha256
